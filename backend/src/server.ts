@@ -86,6 +86,10 @@ app.use('/api/v1/audit', auditRoutes);
 app.use('/api/v1/returns', returnRoutes);
 app.use('/api/v1/settings', settingRoutes);
 
-app.listen(PORT, () => {
-  console.log(`S.S. E-BIKE SDMS v3 API running on http://localhost:${PORT}`);
-});
+if (process.env.VERCEL !== '1') {
+  app.listen(PORT, () => {
+    console.log(`S.S. E-BIKE GDMS v3 API running on http://localhost:${PORT}`);
+  });
+}
+
+export default app;
