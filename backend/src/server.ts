@@ -35,16 +35,22 @@ app.use(
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 
-const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5173';
+const allowedOrigins = new Set([
+  (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, ''),
+  'https://sse-bike-gdms.vercel.app',
+  'http://localhost:5173',
+]);
 app.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-    const origin = req.headers.origin;
-    const referer = req.headers.referer;
-    if (origin && origin !== allowedOrigin) {
+    const origin = (req.headers.origin || '').replace(/\/+$/, '');
+    const referer = req.headers.referer || '';
+    const originOk = !origin || allowedOrigins.has(origin);
+    const refererOk = !referer || Array.from(allowedOrigins).some((o) => referer.startsWith(o));
+    if (!originOk) {
       res.status(403).json({ error: 'CSRF check failed: invalid Origin' });
       return;
     }
-    if (!origin && referer && !referer.startsWith(allowedOrigin)) {
+    if (!origin && !refererOk) {
       res.status(403).json({ error: 'CSRF check failed: invalid Referer' });
       return;
     }
