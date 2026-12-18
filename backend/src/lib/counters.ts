@@ -17,5 +17,6 @@ export async function nextDocumentNo(
     create: { prefix: key, value: 1 },
   });
 
-  return `${prefix}/${fy}/${String(counter.value).padStart(4, '0')}`;
+  const pad = prefix === 'SSE' ? 3 : 4;
+  return `${prefix}/${fy}/${String(counter.value).padStart(pad, '0')}`;
 }

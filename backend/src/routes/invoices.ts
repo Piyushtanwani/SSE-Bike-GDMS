@@ -136,8 +136,7 @@ router.post('/', requireRoles(Role.OWNER, Role.MANAGER, Role.SALES_EMPLOYEE), as
       const igst = !sameState ? taxTotal : new Decimal(0);
       const total = subtotal.plus(taxTotal).toDecimalPlaces(2);
 
-      const prefix = parsed.data.invoiceType === InvoiceType.GST ? 'SSE/GST' : 'SSE/NG';
-      const invoiceNo = await nextDocumentNo(tx, prefix, invDate);
+      const invoiceNo = await nextDocumentNo(tx, 'SSE', invDate);
 
       const created = await tx.invoice.create({
         data: {
@@ -284,6 +283,49 @@ router.post('/:id/payments', requireRoles(Role.OWNER, Role.MANAGER), async (req,
     if (err.message === 'NOT_FOUND') res.status(404).json({ error: 'Invoice not found' });
     else if (err.message === 'OVERPAYMENT') res.status(400).json({ error: 'Payment exceeds outstanding balance' });
     else res.status(400).json({ error: 'Failed to record payment' });
+  }
+});
+
+const updateInvoiceSchema = z.object({
+  invoiceNo: z.string().trim().min(1),
+  invoiceDate: z.string().min(1),
+  customerName: z.string().trim().min(1),
+  phone: z.string().trim().optional().nullable(),
+  address: z.string().trim().optional().nullable(),
+  customerGstin: z.string().trim().optional().nullable(),
+  placeOfSupply: z.string().trim().optional().nullable(),
+  paymentMode: z.string().trim().optional().nullable(),
+  paymentStatus: z.nativeEnum(PaymentStatus).optional(),
+  notes: z.string().max(2000).optional().nullable(),
+});
+
+router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) => {
+  const id = Number(req.params.id);
+  const parsed = updateInvoiceSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid invoice update data' });
+    return;
+  }
+  try {
+    const updated = await prisma.invoice.update({
+      where: { id },
+      data: {
+        invoiceNo: parsed.data.invoiceNo,
+        invoiceDate: new Date(parsed.data.invoiceDate),
+        customerName: parsed.data.customerName,
+        phone: parsed.data.phone || null,
+        address: parsed.data.address || null,
+        customerGstin: parsed.data.customerGstin || null,
+        placeOfSupply: parsed.data.placeOfSupply || null,
+        paymentMode: parsed.data.paymentMode || null,
+        ...(parsed.data.paymentStatus ? { paymentStatus: parsed.data.paymentStatus } : {}),
+        notes: parsed.data.notes || null,
+      },
+    });
+    await logAudit(req.user?.username, 'UPDATE_INVOICE', updated.invoiceNo);
+    res.json({ invoice: updated });
+  } catch (err: any) {
+    res.status(409).json({ error: err.code === 'P2002' ? 'Invoice number already exists' : 'Failed to update invoice' });
   }
 });
 

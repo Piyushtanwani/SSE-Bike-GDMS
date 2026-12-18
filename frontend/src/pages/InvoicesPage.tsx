@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Receipt, Plus, Printer } from 'lucide-react';
+import { Receipt, Plus, Printer, Pencil } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { PageHeader, SectionCard, StatusBadge, Modal, SearchBar } from '../components/ui/Frames';
 
 function numberToWordsINR(num: number): string {
@@ -21,8 +22,12 @@ function numberToWordsINR(num: number): string {
 }
 
 export function InvoicesPage() {
+  const { user } = useAuth();
+  const canEdit = user?.role === 'OWNER' || user?.role === 'MANAGER';
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<any>(null);
+  const [editForm, setEditForm] = useState({ invoiceNo: '', invoiceDate: '', customerName: '', phone: '', address: '', customerGstin: '', placeOfSupply: '', paymentMode: 'Cash', paymentStatus: 'PAID' });
   const [viewInv, setViewInv] = useState<any>(null);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
@@ -88,6 +93,14 @@ export function InvoicesPage() {
       qc.invalidateQueries({ queryKey: ['customers'] });
       qc.invalidateQueries({ queryKey: ['products'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+
+  const updateMut = useMutation({
+    mutationFn: () => api.patch(`/invoices/${editTarget.id}`, editForm),
+    onSuccess: () => {
+      setEditTarget(null);
+      qc.invalidateQueries({ queryKey: ['invoices'] });
     },
   });
 
@@ -192,6 +205,26 @@ export function InvoicesPage() {
                 {createMut.isPending ? 'Generating...' : 'Generate Invoice'}
               </button>
             </div>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!editTarget} onClose={() => setEditTarget(null)} title={`Edit Invoice · ${editTarget?.invoiceNo || ''}`}>
+        <form onSubmit={(e) => { e.preventDefault(); updateMut.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Invoice No *</label><input required value={editForm.invoiceNo} onChange={(e) => setEditForm({ ...editForm, invoiceNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Invoice Date *</label><input required type="date" value={editForm.invoiceDate} onChange={(e) => setEditForm({ ...editForm, invoiceDate: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Customer Name *</label><input required value={editForm.customerName} onChange={(e) => setEditForm({ ...editForm, customerName: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Phone</label><input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Customer GSTIN</label><input value={editForm.customerGstin} onChange={(e) => setEditForm({ ...editForm, customerGstin: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Place of Supply</label><input value={editForm.placeOfSupply} onChange={(e) => setEditForm({ ...editForm, placeOfSupply: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Payment Mode</label><select value={editForm.paymentMode} onChange={(e) => setEditForm({ ...editForm, paymentMode: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank Transfer</option><option>Card</option></select></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Payment Status</label><select value={editForm.paymentStatus} onChange={(e) => setEditForm({ ...editForm, paymentStatus: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option value="PAID">PAID</option><option value="PART_PAID">PART PAID</option><option value="UNPAID">UNPAID</option></select></div>
+          <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Address</label><input value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div className="md:col-span-2 flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEditTarget(null)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
+            <button disabled={updateMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
+              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -363,10 +396,31 @@ export function InvoicesPage() {
                   <td className="font-semibold text-white">₹{Number(inv.total).toFixed(2)}</td>
                   <td className="text-slate-300">₹{Number(inv.paidAmount).toFixed(2)}</td>
                   <td><StatusBadge status={inv.paymentStatus} /></td>
-                  <td>
+                  <td className="flex gap-2">
                     <button onClick={() => setViewInv(inv)} className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition">
                       <Printer className="h-3 w-3" /> View / Print
                     </button>
+                    {canEdit && (
+                      <button
+                        onClick={() => {
+                          setEditTarget(inv);
+                          setEditForm({
+                            invoiceNo: inv.invoiceNo || '',
+                            invoiceDate: String(inv.invoiceDate).slice(0, 10),
+                            customerName: inv.customerName || '',
+                            phone: inv.phone || '',
+                            address: inv.address || '',
+                            customerGstin: inv.customerGstin || '',
+                            placeOfSupply: inv.placeOfSupply || 'Gujarat',
+                            paymentMode: inv.paymentMode || 'Cash',
+                            paymentStatus: inv.paymentStatus || 'PAID',
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
