@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import Decimal from 'decimal.js';
-import { InvoiceType, PaymentStatus, ProductStatus, Role, WarrantyStatus } from '@prisma/client';
+import { InvoiceType, MovementType, PaymentStatus, ProductStatus, Role, WarrantyStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logAudit } from '../lib/audit';
 import { nextDocumentNo } from '../lib/counters';
@@ -11,7 +11,11 @@ const router = Router();
 router.use(requireAuth);
 
 const invoiceLineSchema = z.object({
-  productId: z.coerce.number().int(),
+  itemType: z.enum(['VEHICLE', 'PART']).default('VEHICLE'),
+  productId: z.coerce.number().int().optional().nullable(),
+  partId: z.coerce.number().int().optional().nullable(),
+  qty: z.coerce.number().int().positive().default(1),
+  serialNo: z.string().trim().optional().nullable(),
   unitPrice: z.coerce.number().min(0),
   taxRate: z.coerce.number().min(0).max(100).default(0),
   hsn: z.string().trim().optional().nullable(),
@@ -28,7 +32,7 @@ const createInvoiceSchema = z.object({
   placeOfSupply: z.string().trim().default('Gujarat'),
   paymentMode: z.string().trim().default('Cash'),
   markPaid: z.boolean().default(false),
-  notes: z.string().max(500).optional().nullable(),
+  notes: z.string().max(2000).optional().nullable(),
   items: z.array(invoiceLineSchema).min(1),
 });
 
@@ -42,7 +46,14 @@ const paymentSchema = z.object({
 
 router.get('/', async (_req, res) => {
   const invoices = await prisma.invoice.findMany({
-    include: { items: true, payments: true },
+    include: {
+      items: {
+        include: {
+          product: { select: { id: true, category: true, color: true, notes: true } },
+        },
+      },
+      payments: true,
+    },
     orderBy: { id: 'desc' },
     take: 200,
   });
@@ -102,8 +113,13 @@ router.post('/', requireRoles(Role.OWNER, Role.MANAGER, Role.SALES_EMPLOYEE), as
       let subtotal = new Decimal(0);
       let taxTotal = new Decimal(0);
       const lineRecords: Array<{
-        product: any;
+        itemType: 'VEHICLE' | 'PART';
+        product?: any;
+        part?: any;
+        qty: number;
+        serialNo: string | null;
         unitPrice: Decimal;
+        taxable: Decimal;
         taxRate: Decimal;
         taxAmount: Decimal;
         lineTotal: Decimal;
@@ -112,22 +128,63 @@ router.post('/', requireRoles(Role.OWNER, Role.MANAGER, Role.SALES_EMPLOYEE), as
 
       const seenProductIds = new Set<number>();
       for (const line of parsed.data.items) {
-        if (seenProductIds.has(line.productId)) {
-          throw new Error('DUPLICATE_VEHICLE');
-        }
-        seenProductIds.add(line.productId);
-        const product = await tx.product.findUnique({ where: { id: line.productId } });
-        if (!product || product.status !== ProductStatus.IN_STOCK) {
-          throw new Error('VEHICLE_NOT_AVAILABLE');
-        }
-        const unitPrice = new Decimal(line.unitPrice);
-        const taxRate = parsed.data.invoiceType === InvoiceType.GST ? new Decimal(line.taxRate) : new Decimal(0);
-        const taxAmount = unitPrice.mul(taxRate).div(100).toDecimalPlaces(2);
-        const lineTotal = unitPrice.plus(taxAmount).toDecimalPlaces(2);
+        if (line.itemType === 'PART') {
+          if (!line.partId) throw new Error('PART_REQUIRED');
+          const part = await tx.part.findUnique({ where: { id: line.partId } });
+          if (!part || part.stockQty < line.qty) {
+            throw new Error('PART_INSUFFICIENT_STOCK');
+          }
+          const unitPrice = new Decimal(line.unitPrice);
+          const taxable = unitPrice.mul(line.qty).toDecimalPlaces(2);
+          const taxRate = parsed.data.invoiceType === InvoiceType.GST ? new Decimal(line.taxRate) : new Decimal(0);
+          const taxAmount = taxable.mul(taxRate).div(100).toDecimalPlaces(2);
+          const lineTotal = taxable.plus(taxAmount).toDecimalPlaces(2);
 
-        subtotal = subtotal.plus(unitPrice);
-        taxTotal = taxTotal.plus(taxAmount);
-        lineRecords.push({ product, unitPrice, taxRate, taxAmount, lineTotal, hsn: line.hsn || null });
+          subtotal = subtotal.plus(taxable);
+          taxTotal = taxTotal.plus(taxAmount);
+          lineRecords.push({
+            itemType: 'PART',
+            part,
+            qty: line.qty,
+            serialNo: line.serialNo || part.sku,
+            unitPrice,
+            taxable,
+            taxRate,
+            taxAmount,
+            lineTotal,
+            hsn: line.hsn || null,
+          });
+        } else {
+          if (!line.productId) throw new Error('VEHICLE_NOT_AVAILABLE');
+          if (seenProductIds.has(line.productId)) {
+            throw new Error('DUPLICATE_VEHICLE');
+          }
+          seenProductIds.add(line.productId);
+          const product = await tx.product.findUnique({ where: { id: line.productId } });
+          if (!product || product.status !== ProductStatus.IN_STOCK) {
+            throw new Error('VEHICLE_NOT_AVAILABLE');
+          }
+          const unitPrice = new Decimal(line.unitPrice);
+          const taxable = unitPrice;
+          const taxRate = parsed.data.invoiceType === InvoiceType.GST ? new Decimal(line.taxRate) : new Decimal(0);
+          const taxAmount = taxable.mul(taxRate).div(100).toDecimalPlaces(2);
+          const lineTotal = taxable.plus(taxAmount).toDecimalPlaces(2);
+
+          subtotal = subtotal.plus(taxable);
+          taxTotal = taxTotal.plus(taxAmount);
+          lineRecords.push({
+            itemType: 'VEHICLE',
+            product,
+            qty: 1,
+            serialNo: product.serialNo,
+            unitPrice,
+            taxable,
+            taxRate,
+            taxAmount,
+            lineTotal,
+            hsn: line.hsn || null,
+          });
+        }
       }
 
       const sameState = parsed.data.placeOfSupply.trim().toLowerCase() === 'gujarat';
@@ -178,49 +235,86 @@ router.post('/', requireRoles(Role.OWNER, Role.MANAGER, Role.SALES_EMPLOYEE), as
       }
 
       for (const rec of lineRecords) {
-        await tx.invoiceItem.create({
-          data: {
-            invoiceId: created.id,
-            productId: rec.product.id,
-            description: rec.product.model,
-            hsn: rec.hsn,
-            serialNo: rec.product.serialNo,
-            qty: 1,
-            unitPrice: rec.unitPrice.toNumber(),
-            taxable: rec.unitPrice.toNumber(),
-            taxRate: rec.taxRate.toNumber(),
-            taxAmount: rec.taxAmount.toNumber(),
-            lineTotal: rec.lineTotal.toNumber(),
-          },
-        });
+        if (rec.itemType === 'PART') {
+          const updatedPart = await tx.part.updateMany({
+            where: { id: rec.part.id, stockQty: { gte: rec.qty } },
+            data: { stockQty: { decrement: rec.qty } },
+          });
+          if (updatedPart.count !== 1) {
+            throw new Error('PART_INSUFFICIENT_STOCK');
+          }
 
-        const updatedProd = await tx.product.updateMany({
-          where: { id: rec.product.id, status: ProductStatus.IN_STOCK },
-          data: { status: ProductStatus.SOLD },
-        });
-        if (updatedProd.count !== 1) {
-          throw new Error('VEHICLE_NOT_AVAILABLE');
+          await tx.partMovement.create({
+            data: {
+              partId: rec.part.id,
+              movementType: MovementType.ISSUE,
+              qty: rec.qty,
+              reference: invoiceNo,
+              notes: `Sold on invoice ${invoiceNo}`,
+              createdBy: req.user?.username,
+            },
+          });
+
+          await tx.invoiceItem.create({
+            data: {
+              invoiceId: created.id,
+              productId: null,
+              description: `${rec.part.name} (${rec.part.category || 'Part'})`,
+              hsn: rec.hsn,
+              serialNo: rec.serialNo,
+              qty: rec.qty,
+              unitPrice: rec.unitPrice.toNumber(),
+              taxable: rec.taxable.toNumber(),
+              taxRate: rec.taxRate.toNumber(),
+              taxAmount: rec.taxAmount.toNumber(),
+              lineTotal: rec.lineTotal.toNumber(),
+            },
+          });
+        } else {
+          await tx.invoiceItem.create({
+            data: {
+              invoiceId: created.id,
+              productId: rec.product.id,
+              description: rec.product.model,
+              hsn: rec.hsn,
+              serialNo: rec.product.serialNo,
+              qty: 1,
+              unitPrice: rec.unitPrice.toNumber(),
+              taxable: rec.taxable.toNumber(),
+              taxRate: rec.taxRate.toNumber(),
+              taxAmount: rec.taxAmount.toNumber(),
+              lineTotal: rec.lineTotal.toNumber(),
+            },
+          });
+
+          const updatedProd = await tx.product.updateMany({
+            where: { id: rec.product.id, status: ProductStatus.IN_STOCK },
+            data: { status: ProductStatus.SOLD },
+          });
+          if (updatedProd.count !== 1) {
+            throw new Error('VEHICLE_NOT_AVAILABLE');
+          }
+
+          const endDate = new Date(invDate);
+          endDate.setMonth(endDate.getMonth() + (rec.product.warrantyMonths || 0));
+          const claimNo = await nextDocumentNo(tx, 'SSE/WR', invDate);
+
+          await tx.warranty.create({
+            data: {
+              claimNo,
+              customerId: resolvedCustomerId,
+              customerName,
+              phone,
+              serialNo: rec.product.serialNo,
+              saleInvoice: invoiceNo,
+              startDate: invDate,
+              endDate,
+              issue: 'Warranty registration',
+              status: WarrantyStatus.REGISTERED,
+              createdBy: req.user?.username,
+            },
+          });
         }
-
-        const endDate = new Date(invDate);
-        endDate.setMonth(endDate.getMonth() + (rec.product.warrantyMonths || 0));
-        const claimNo = await nextDocumentNo(tx, 'SSE/WR', invDate);
-
-        await tx.warranty.create({
-          data: {
-            claimNo,
-            customerId: resolvedCustomerId,
-            customerName,
-            phone,
-            serialNo: rec.product.serialNo,
-            saleInvoice: invoiceNo,
-            startDate: invDate,
-            endDate,
-            issue: 'Warranty registration',
-            status: WarrantyStatus.REGISTERED,
-            createdBy: req.user?.username,
-          },
-        });
       }
 
       return created;
@@ -231,6 +325,8 @@ router.post('/', requireRoles(Role.OWNER, Role.MANAGER, Role.SALES_EMPLOYEE), as
   } catch (err: any) {
     if (err.message === 'VEHICLE_NOT_AVAILABLE') res.status(409).json({ error: 'Selected vehicle is not in stock' });
     else if (err.message === 'DUPLICATE_VEHICLE') res.status(400).json({ error: 'Same vehicle cannot be added twice in one invoice' });
+    else if (err.message === 'PART_REQUIRED') res.status(400).json({ error: 'Please select a spare part' });
+    else if (err.message === 'PART_INSUFFICIENT_STOCK') res.status(409).json({ error: 'Insufficient spare part stock for requested quantity' });
     else if (err.message === 'CUSTOMER_REQUIRED') res.status(400).json({ error: 'Customer name is required' });
     else res.status(400).json({ error: 'Failed to create invoice' });
   }

@@ -13,6 +13,8 @@ router.use(requireAuth, requireRoles(Role.OWNER, Role.MANAGER, Role.STORE_EMPLOY
 const purchaseItemSchema = z.object({
   model: z.string().trim().min(1),
   category: z.string().trim().optional().nullable(),
+  batteryType: z.string().trim().optional().nullable(),
+  otherDescription: z.string().trim().optional().nullable(),
   serialNo: z.string().trim().min(1),
   color: z.string().trim().optional().nullable(),
   motorNo: z.string().trim().optional().nullable(),
@@ -102,6 +104,8 @@ router.post('/', async (req, res) => {
               batteryNo: item.batteryNo || '',
               controllerNo: item.controllerNo || '',
               chargerNo: item.chargerNo || '',
+              batteryType: item.batteryType || '',
+              otherDescription: item.otherDescription || '',
             }),
           },
         });

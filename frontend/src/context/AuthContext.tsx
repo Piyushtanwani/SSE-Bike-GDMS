@@ -25,12 +25,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
 
+  const TAB_KEY = 'ssebike_tab_active';
+
   const refreshAuth = async () => {
     setLoading(true);
     try {
       const setupRes = await api.get('/auth/setup-status');
       setNeedsSetup(setupRes.data.needsSetup);
       if (!setupRes.data.needsSetup) {
+        if (!sessionStorage.getItem(TAB_KEY)) {
+          await api.post('/auth/logout').catch(() => {});
+          setUser(null);
+          return;
+        }
         const meRes = await api.get('/auth/me');
         setUser(meRes.data.user);
       } else {
@@ -48,7 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = async () => {
-    await api.post('/auth/logout');
+    sessionStorage.removeItem(TAB_KEY);
+    await api.post('/auth/logout').catch(() => {});
     setUser(null);
   };
 

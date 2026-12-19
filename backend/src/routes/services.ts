@@ -34,7 +34,32 @@ const updateServiceSchema = z.object({
 
 router.get('/', async (_req, res) => {
   const services = await prisma.service.findMany({ orderBy: { id: 'desc' } });
-  res.json({ services });
+  const jobNos = services.map((s) => s.jobNo);
+  const movements = jobNos.length
+    ? await prisma.partMovement.findMany({
+        where: { movementType: MovementType.SERVICE_CONSUMPTION, reference: { in: jobNos } },
+        include: { part: { select: { id: true, sku: true, name: true, sellingPrice: true } } },
+        orderBy: { id: 'asc' },
+      })
+    : [];
+
+  const byJob = new Map<string, Array<{ id: number; partId: number; sku: string; name: string; qty: number; unitPrice: number; total: number }>>();
+  for (const m of movements) {
+    if (!m.reference) continue;
+    const unitPrice = Number(m.part.sellingPrice || 0);
+    const total = Number(new Decimal(unitPrice).mul(m.qty).toDecimalPlaces(2));
+    const list = byJob.get(m.reference) || [];
+    list.push({ id: m.id, partId: m.part.id, sku: m.part.sku, name: m.part.name, qty: m.qty, unitPrice, total });
+    byJob.set(m.reference, list);
+  }
+
+  const enriched = services.map((s) => {
+    const issuedParts = byJob.get(s.jobNo) || [];
+    const partsTotal = issuedParts.reduce((sum, p) => sum.plus(p.total), new Decimal(0)).toDecimalPlaces(2).toNumber();
+    return { ...s, issuedParts, partsTotal };
+  });
+
+  res.json({ services: enriched });
 });
 
 router.post('/', async (req, res) => {
@@ -109,6 +134,7 @@ router.post('/:id/parts', async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       const job = await tx.service.findUnique({ where: { id } });
       if (!job) throw new Error('JOB_NOT_FOUND');
+      if (Number(job.finalAmount) > 0) throw new Error('ALREADY_BILLED');
 
       const updatedPart = await tx.part.updateMany({
         where: { id: parsed.data.partId, stockQty: { gte: parsed.data.qty } },
@@ -133,6 +159,7 @@ router.post('/:id/parts', async (req, res) => {
     res.status(201).json({ movement: result.movement });
   } catch (err: any) {
     if (err.message === 'JOB_NOT_FOUND') res.status(404).json({ error: 'Service job not found' });
+    else if (err.message === 'ALREADY_BILLED') res.status(409).json({ error: 'Cannot issue spare parts after the service job is billed' });
     else if (err.message === 'INSUFFICIENT_STOCK') res.status(400).json({ error: 'Insufficient spare part stock' });
     else res.status(400).json({ error: 'Failed to issue spare part' });
   }

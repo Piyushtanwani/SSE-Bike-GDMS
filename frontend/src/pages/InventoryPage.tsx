@@ -5,39 +5,58 @@ import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PageHeader, SectionCard, StatusBadge, Modal } from '../components/ui/Frames';
 
+const PRODUCT_CATEGORIES = ['E-Bike', 'Batteries', 'Charger', 'Accessories', 'Others'];
+
+function parseMeta(notes?: string | null) {
+  if (!notes) return {};
+  try { return JSON.parse(notes); } catch { return {}; }
+}
+
 export function InventoryPage() {
   const { user } = useAuth();
   const canManageStock = user?.role === 'OWNER' || user?.role === 'MANAGER';
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<any>(null);
-  const [editForm, setEditForm] = useState({ model: '', category: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24' });
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkForm, setBulkForm] = useState({ model: '', category: '', color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '' });
   const [status, setStatus] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [q, setQ] = useState('');
-  const [form, setForm] = useState({ model: '', category: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24' });
+
+  const emptyForm = {
+    model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '',
+    serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '',
+    purchasePrice: '', sellingPrice: '', warrantyMonths: '24',
+  };
+  const [form, setForm] = useState(emptyForm);
+  const [editForm, setEditForm] = useState(emptyForm);
+  const [bulkForm, setBulkForm] = useState({
+    model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '',
+    color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '',
+  });
 
   const { data } = useQuery({
     queryKey: ['products', status, q],
     queryFn: async () => (await api.get('/products', { params: { ...(status ? { status } : {}), q } })).data,
   });
 
+  const buildNotes = (f: any) => JSON.stringify({
+    motorNo: f.category === 'E-Bike' ? (f.motorNo || '') : '',
+    batteryNo: f.category === 'E-Bike' ? (f.batteryNo || '') : '',
+    controllerNo: f.category === 'E-Bike' ? (f.controllerNo || '') : '',
+    chargerNo: f.category === 'E-Bike' ? (f.chargerNo || '') : '',
+    batteryType: f.category === 'Batteries' ? f.batteryType : '',
+    spec: (f.category === 'Batteries' || f.category === 'Charger') ? (f.spec || '') : '',
+    otherDescription: f.category === 'Others' ? f.otherDescription : '',
+  });
+
   const createMut = useMutation({
-    mutationFn: (payload: typeof form) =>
-      api.post('/products', {
-        ...payload,
-        notes: JSON.stringify({
-          motorNo: payload.motorNo,
-          batteryNo: payload.batteryNo,
-          controllerNo: payload.controllerNo,
-          chargerNo: payload.chargerNo,
-        }),
-      }),
+    mutationFn: (payload: typeof form) => api.post('/products', { ...payload, notes: buildNotes(payload) }),
     onSuccess: () => {
-      setForm({ model: '', category: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24' });
+      setForm(emptyForm);
       setOpen(false);
       qc.invalidateQueries({ queryKey: ['products'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 
@@ -52,7 +71,7 @@ export function InventoryPage() {
       return api.post('/products/bulk', { ...bulkForm, serialNos });
     },
     onSuccess: () => {
-      setBulkForm({ model: '', category: '', color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '' });
+      setBulkForm({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '', color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '' });
       setBulkOpen(false);
       qc.invalidateQueries({ queryKey: ['products'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
@@ -60,27 +79,70 @@ export function InventoryPage() {
   });
 
   const updateMut = useMutation({
-    mutationFn: () =>
-      api.patch(`/products/${editTarget.id}`, {
-        ...editForm,
-        notes: JSON.stringify({
-          motorNo: editForm.motorNo,
-          batteryNo: editForm.batteryNo,
-          controllerNo: editForm.controllerNo,
-          chargerNo: editForm.chargerNo,
-        }),
-      }),
+    mutationFn: () => api.patch(`/products/${editTarget.id}`, { ...editForm, notes: buildNotes(editForm) }),
     onSuccess: () => {
       setEditTarget(null);
       qc.invalidateQueries({ queryKey: ['products'] });
     },
   });
 
+  const rows = (data?.products || []).filter((p: any) => !categoryFilter || (p.category || '') === categoryFilter);
+
+  const getCategoryLabels = (cat: string) => {
+    switch (cat) {
+      case 'Batteries':
+        return { modelLabel: 'Battery Name / Model *', modelPh: 'e.g. 48V 24Ah Lithium Pack', serialLabel: 'Battery Serial No. *', serialPh: 'Unique battery number', specLabel: 'Voltage / Capacity', specPh: 'e.g. 48V 24Ah' };
+      case 'Charger':
+        return { modelLabel: 'Charger Name / Model *', modelPh: 'e.g. 48V Fast Charger', serialLabel: 'Charger Serial No. *', serialPh: 'Unique charger number', specLabel: 'Voltage / Amp Rating', specPh: 'e.g. 48V 4A' };
+      case 'Accessories':
+        return { modelLabel: 'Accessory Name *', modelPh: 'e.g. Helmet / Side Stand', serialLabel: 'Serial / Part Code *', serialPh: 'Unique code / serial', specLabel: '', specPh: '' };
+      case 'Others':
+        return { modelLabel: 'Item Name *', modelPh: 'Enter item name', serialLabel: 'Serial / Code No. *', serialPh: 'Unique code / serial', specLabel: '', specPh: '' };
+      default:
+        return { modelLabel: 'E-Bike Model *', modelPh: 'e.g. ZAppy', serialLabel: 'Chassis / Serial No. *', serialPh: 'Unique chassis number', specLabel: '', specPh: '' };
+    }
+  };
+
+  const renderCategoryFields = (f: any, setF: (next: any) => void) => {
+    const lbl = getCategoryLabels(f.category);
+    return (
+      <>
+        <div>
+          <label className="block text-xs font-medium text-slate-400 mb-1">Category *</label>
+          <select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+            {PRODUCT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        {f.category === 'Batteries' && (
+          <div>
+            <label className="block text-xs font-medium text-slate-400 mb-1">Battery Type *</label>
+            <select value={f.batteryType} onChange={(e) => setF({ ...f, batteryType: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+              <option value="Lithium">Lithium</option>
+              <option value="Lead Acid">Lead Acid</option>
+            </select>
+          </div>
+        )}
+        {(f.category === 'Batteries' || f.category === 'Charger') && (
+          <div>
+            <label className="block text-xs font-medium text-slate-400 mb-1">{lbl.specLabel}</label>
+            <input placeholder={lbl.specPh} value={f.spec || ''} onChange={(e) => setF({ ...f, spec: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
+          </div>
+        )}
+        {f.category === 'Others' && (
+          <div className="md:col-span-2">
+            <label className="block text-xs font-medium text-slate-400 mb-1">Description *</label>
+            <input required placeholder="Describe the item" value={f.otherDescription} onChange={(e) => setF({ ...f, otherDescription: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
+          </div>
+        )}
+      </>
+    );
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Vehicle Inventory"
-        subtitle="Serialized e-bike stock tracking with unique chassis/serial numbers"
+        title="Vehicle & Serialized Inventory"
+        subtitle="Track E-Bikes, Batteries, Chargers, Accessories, and Other items by serial number"
         icon={Bike}
         actions={
           canManageStock ? (
@@ -89,46 +151,50 @@ export function InventoryPage() {
                 <Plus className="h-4 w-4" /> Bulk Add
               </button>
               <button onClick={() => setOpen(true)} className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition">
-                <Plus className="h-4 w-4" /> Add Vehicle
+                <Plus className="h-4 w-4" /> Add Item
               </button>
             </div>
           ) : undefined
         }
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Add Vehicle to Stock">
+      <Modal open={open} onClose={() => setOpen(false)} title="Add Item to Stock">
         <form onSubmit={(e) => { e.preventDefault(); createMut.mutate(form); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Model *</label><input required placeholder="e.g. ZAppy" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Chassis / Serial No. *</label><input required placeholder="Unique serial number" value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category</label><input placeholder="e.g. City E-Bike" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          {renderCategoryFields(form, setForm)}
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">{getCategoryLabels(form.category).modelLabel}</label><input required placeholder={getCategoryLabels(form.category).modelPh} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">{getCategoryLabels(form.category).serialLabel}</label><input required placeholder={getCategoryLabels(form.category).serialPh} value={form.serialNo} onChange={(e) => setForm({ ...form, serialNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input placeholder="e.g. Matte Black" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={form.motorNo} onChange={(e) => setForm({ ...form, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={form.batteryNo} onChange={(e) => setForm({ ...form, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={form.controllerNo} onChange={(e) => setForm({ ...form, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={form.chargerNo} onChange={(e) => setForm({ ...form, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          {form.category === 'E-Bike' && (
+            <>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={form.motorNo} onChange={(e) => setForm({ ...form, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={form.batteryNo} onChange={(e) => setForm({ ...form, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={form.controllerNo} onChange={(e) => setForm({ ...form, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={form.chargerNo} onChange={(e) => setForm({ ...form, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            </>
+          )}
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Price ₹ *</label><input required type="number" placeholder="0" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" placeholder="0" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={form.warrantyMonths} onChange={(e) => setForm({ ...form, warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div className="md:col-span-2 flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
             <button disabled={createMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
-              {createMut.isPending ? 'Adding...' : 'Save Vehicle'}
+              {createMut.isPending ? 'Adding...' : 'Save Item'}
             </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Bulk Add Vehicles to Stock">
+      <Modal open={bulkOpen} onClose={() => setBulkOpen(false)} title="Bulk Add Items to Stock">
         <form onSubmit={(e) => { e.preventDefault(); bulkMut.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Model *</label><input required placeholder="e.g. ZAppy" value={bulkForm.model} onChange={(e) => setBulkForm({ ...bulkForm, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category</label><input placeholder="e.g. City E-Bike" value={bulkForm.category} onChange={(e) => setBulkForm({ ...bulkForm, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          {renderCategoryFields(bulkForm, setBulkForm)}
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">{getCategoryLabels(bulkForm.category).modelLabel}</label><input required placeholder={getCategoryLabels(bulkForm.category).modelPh} value={bulkForm.model} onChange={(e) => setBulkForm({ ...bulkForm, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input placeholder="e.g. Matte Black" value={bulkForm.color} onChange={(e) => setBulkForm({ ...bulkForm, color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={bulkForm.warrantyMonths} onChange={(e) => setBulkForm({ ...bulkForm, warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Price ₹ *</label><input required type="number" placeholder="0" value={bulkForm.purchasePrice} onChange={(e) => setBulkForm({ ...bulkForm, purchasePrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" placeholder="0" value={bulkForm.sellingPrice} onChange={(e) => setBulkForm({ ...bulkForm, sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Quantity *</label><input required type="number" min={1} placeholder="5" value={bulkForm.qty} onChange={(e) => setBulkForm({ ...bulkForm, qty: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Serial Prefix (if auto-generating)</label><input placeholder="e.g. SSEV-2026" value={bulkForm.serialPrefix} onChange={(e) => setBulkForm({ ...bulkForm, serialPrefix: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <textarea rows={3} placeholder="Or paste exact Serial / Chassis Numbers (one per line, optional)" value={bulkForm.serialsText} onChange={(e) => setBulkForm({ ...bulkForm, serialsText: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm md:col-span-2" />
+          <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Exact Serial Numbers (optional, one per line)</label><textarea rows={3} placeholder="Paste serial numbers..." value={bulkForm.serialsText} onChange={(e) => setBulkForm({ ...bulkForm, serialsText: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div className="md:col-span-2 flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setBulkOpen(false)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
             <button disabled={bulkMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
@@ -138,15 +204,19 @@ export function InventoryPage() {
         </form>
       </Modal>
 
-      <Modal open={!!editTarget} onClose={() => setEditTarget(null)} title={`Edit Vehicle · ${editTarget?.serialNo || ''}`}>
+      <Modal open={!!editTarget} onClose={() => setEditTarget(null)} title={`Edit Item · ${editTarget?.serialNo || ''}`}>
         <form onSubmit={(e) => { e.preventDefault(); updateMut.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Model *</label><input required value={editForm.model} onChange={(e) => setEditForm({ ...editForm, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category</label><input value={editForm.category} onChange={(e) => setEditForm({ ...editForm, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          {renderCategoryFields(editForm, setEditForm)}
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">{getCategoryLabels(editForm.category).modelLabel}</label><input required value={editForm.model} onChange={(e) => setEditForm({ ...editForm, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input value={editForm.color} onChange={(e) => setEditForm({ ...editForm, color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input value={editForm.motorNo} onChange={(e) => setEditForm({ ...editForm, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input value={editForm.batteryNo} onChange={(e) => setEditForm({ ...editForm, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input value={editForm.controllerNo} onChange={(e) => setEditForm({ ...editForm, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input value={editForm.chargerNo} onChange={(e) => setEditForm({ ...editForm, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          {editForm.category === 'E-Bike' && (
+            <>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input value={editForm.motorNo} onChange={(e) => setEditForm({ ...editForm, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input value={editForm.batteryNo} onChange={(e) => setEditForm({ ...editForm, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input value={editForm.controllerNo} onChange={(e) => setEditForm({ ...editForm, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input value={editForm.chargerNo} onChange={(e) => setEditForm({ ...editForm, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+            </>
+          )}
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Price ₹ *</label><input required type="number" value={editForm.purchasePrice} onChange={(e) => setEditForm({ ...editForm, purchasePrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" value={editForm.sellingPrice} onChange={(e) => setEditForm({ ...editForm, sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" value={editForm.warrantyMonths} onChange={(e) => setEditForm({ ...editForm, warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
@@ -159,12 +229,16 @@ export function InventoryPage() {
         </form>
       </Modal>
 
-      <SectionCard title="Stock Register" exportData={{ filename: 'vehicle_inventory.csv', rows: data?.products || [] }}>
+      <SectionCard title="Stock Register" exportData={{ filename: 'vehicle_inventory.csv', rows }}>
         <div className="flex flex-wrap gap-3 mb-4">
           <div className="relative">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
             <input placeholder="Search model or serial..." value={q} onChange={(e) => setQ(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
           </div>
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+            <option value="">All Categories</option>
+            {PRODUCT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
           <select value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
             <option value="">All Statuses</option>
             <option value="IN_STOCK">In Stock</option>
@@ -176,27 +250,39 @@ export function InventoryPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
-              <tr><th className="py-3">Model</th><th className="py-3">Serial No</th><th className="py-3">Color</th>{canManageStock && <th className="py-3">Cost</th>}<th className="py-3">Sale Price</th><th className="py-3">Status</th>{canManageStock && <th className="py-3">Action</th>}</tr>
+              <tr><th>Category</th><th>Model / Name</th><th>Serial No</th><th>Details</th>{canManageStock && <th>Cost</th>}<th>Sale Price</th><th>Status</th>{canManageStock && <th>Action</th>}</tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {(data?.products || []).map((p: any) => {
-                const pMeta = p.notes ? (() => { try { return JSON.parse(p.notes); } catch { return {}; } })() : {};
+              {rows.map((p: any) => {
+                const pMeta = parseMeta(p.notes);
+                const detailText = p.category === 'Batteries'
+                  ? [pMeta.batteryType, pMeta.spec].filter(Boolean).join(' · ') || '—'
+                  : p.category === 'Charger' && pMeta.spec
+                  ? pMeta.spec
+                  : p.category === 'Others' && pMeta.otherDescription
+                  ? pMeta.otherDescription
+                  : p.color || '—';
                 return (
                   <tr key={p.id} className="hover:bg-slate-800/30 transition">
-                    <td className="py-3 font-medium text-white">{p.model}</td>
-                    <td className="py-3 font-mono text-xs text-emerald-400">{p.serialNo}</td>
-                    <td className="py-3 text-slate-300">{p.color || '—'}</td>
-                    {canManageStock && <td className="py-3 text-slate-300">₹{Number(p.purchasePrice).toFixed(2)}</td>}
-                    <td className="py-3 font-semibold text-white">₹{Number(p.sellingPrice).toFixed(2)}</td>
-                    <td className="py-3"><StatusBadge status={p.status} /></td>
+                    <td className="text-slate-300">{p.category || 'E-Bike'}</td>
+                    <td className="font-medium text-white">{p.model}</td>
+                    <td className="font-mono text-xs text-emerald-400">{p.serialNo}</td>
+                    <td className="text-slate-300">{detailText}</td>
+                    {canManageStock && <td className="text-slate-300">₹{Number(p.purchasePrice).toFixed(2)}</td>}
+                    <td className="font-semibold text-white">₹{Number(p.sellingPrice).toFixed(2)}</td>
+                    <td><StatusBadge status={p.status} /></td>
                     {canManageStock && (
-                      <td className="py-3">
+                      <td>
                         <button
                           onClick={() => {
                             setEditTarget(p);
                             setEditForm({
                               model: p.model || '',
-                              category: p.category || '',
+                              category: p.category || 'E-Bike',
+                              batteryType: pMeta.batteryType || 'Lithium',
+                              otherDescription: pMeta.otherDescription || '',
+                              spec: pMeta.spec || '',
+                              serialNo: p.serialNo || '',
                               color: p.color || '',
                               motorNo: pMeta.motorNo || '',
                               batteryNo: pMeta.batteryNo || '',
@@ -216,8 +302,8 @@ export function InventoryPage() {
                   </tr>
                 );
               })}
-              {(data?.products || []).length === 0 && (
-                <tr><td colSpan={6} className="py-8 text-center text-slate-500">No vehicles in inventory.</td></tr>
+              {rows.length === 0 && (
+                <tr><td colSpan={canManageStock ? 8 : 6} className="py-8 text-center text-slate-500">No items in inventory.</td></tr>
               )}
             </tbody>
           </table>

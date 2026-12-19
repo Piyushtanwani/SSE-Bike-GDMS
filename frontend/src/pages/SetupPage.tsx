@@ -24,6 +24,7 @@ export function SetupPage() {
     setError('');
     try {
       await api.post('/auth/setup', data);
+      sessionStorage.setItem('ssebike_tab_active', '1');
       await refreshAuth();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Setup failed');

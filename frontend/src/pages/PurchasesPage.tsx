@@ -14,7 +14,7 @@ export function PurchasesPage() {
   const [supplierInvoice, setSupplierInvoice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
   const [taxRate, setTaxRate] = useState('5');
-  const [item, setItem] = useState({ model: '', category: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', unitCost: '', sellingPrice: '', warrantyMonths: '24' });
+  const [item, setItem] = useState({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', unitCost: '', sellingPrice: '', warrantyMonths: '24' });
 
   const { data: purchasesData } = useQuery({ queryKey: ['purchases'], queryFn: async () => (await api.get('/purchases')).data });
   const { data: suppliersData } = useQuery({ queryKey: ['suppliers', ''], queryFn: async () => (await api.get('/suppliers')).data });
@@ -26,10 +26,17 @@ export function PurchasesPage() {
         supplierInvoice,
         purchaseDate,
         taxRate: Number(taxRate || 0),
-        items: [{ ...item, unitCost: Number(item.unitCost), sellingPrice: Number(item.sellingPrice || 0), warrantyMonths: Number(item.warrantyMonths || 24) }],
+        items: [{
+          ...item,
+          batteryType: item.category === 'Batteries' ? item.batteryType : '',
+          otherDescription: item.category === 'Others' ? item.otherDescription : '',
+          unitCost: Number(item.unitCost),
+          sellingPrice: Number(item.sellingPrice || 0),
+          warrantyMonths: Number(item.warrantyMonths || 24),
+        }],
       }),
     onSuccess: () => {
-      setItem({ model: '', category: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', unitCost: '', sellingPrice: '', warrantyMonths: '24' });
+      setItem({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', unitCost: '', sellingPrice: '', warrantyMonths: '24' });
       setOpen(false);
       qc.invalidateQueries({ queryKey: ['purchases'] });
       qc.invalidateQueries({ queryKey: ['products'] });
@@ -64,14 +71,24 @@ export function PurchasesPage() {
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier Invoice No</label><input placeholder="Invoice number" value={supplierInvoice} onChange={(e) => setSupplierInvoice(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Date *</label><input type="date" required value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Tax %</label><input type="number" placeholder="5" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Scooter Model *</label><input required placeholder="e.g. ZAppy" value={item.model} onChange={(e) => setItem({ ...item, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category *</label><select value={item.category} onChange={(e) => setItem({ ...item, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="E-Bike">E-Bike</option><option value="Batteries">Batteries</option><option value="Charger">Charger</option><option value="Accessories">Accessories</option><option value="Others">Others</option></select></div>
+          {item.category === 'Batteries' && (
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery Type *</label><select value={item.batteryType} onChange={(e) => setItem({ ...item, batteryType: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="Lithium">Lithium</option><option value="Lead Acid">Lead Acid</option></select></div>
+          )}
+          {item.category === 'Others' && (
+            <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Description *</label><input required placeholder="Describe the item" value={item.otherDescription} onChange={(e) => setItem({ ...item, otherDescription: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          )}
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Model / Name *</label><input required placeholder="e.g. ZAppy" value={item.model} onChange={(e) => setItem({ ...item, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Serial / Chassis No *</label><input required placeholder="Unique serial number" value={item.serialNo} onChange={(e) => setItem({ ...item, serialNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category</label><input placeholder="e.g. City E-Bike" value={item.category} onChange={(e) => setItem({ ...item, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input placeholder="e.g. Matte Black" value={item.color} onChange={(e) => setItem({ ...item, color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => setItem({ ...item, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={item.batteryNo} onChange={(e) => setItem({ ...item, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={item.controllerNo} onChange={(e) => setItem({ ...item, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={item.chargerNo} onChange={(e) => setItem({ ...item, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          {item.category === 'E-Bike' && (
+            <>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => setItem({ ...item, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={item.batteryNo} onChange={(e) => setItem({ ...item, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={item.controllerNo} onChange={(e) => setItem({ ...item, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={item.chargerNo} onChange={(e) => setItem({ ...item, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            </>
+          )}
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" placeholder="0" value={item.unitCost} onChange={(e) => setItem({ ...item, unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" placeholder="0" value={item.sellingPrice} onChange={(e) => setItem({ ...item, sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={item.warrantyMonths} onChange={(e) => setItem({ ...item, warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>

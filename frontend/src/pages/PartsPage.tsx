@@ -8,13 +8,30 @@ export function PartsPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [form, setForm] = useState({ sku: '', name: '', category: '', unitCost: '0', sellingPrice: '0', stockQty: '0', minStock: '2' });
+  const [form, setForm] = useState({ sku: '', name: '', category: 'Accessories', batteryType: 'Lithium', otherDescription: '', unitCost: '0', sellingPrice: '0', gstRate: '18', stockQty: '0', minStock: '2' });
 
   const { data } = useQuery({ queryKey: ['parts'], queryFn: async () => (await api.get('/parts')).data });
   const createMut = useMutation({
-    mutationFn: () => api.post('/parts', form),
+    mutationFn: () => {
+      const resolvedCategory =
+        form.category === 'Batteries'
+          ? `Batteries (${form.batteryType})`
+          : form.category === 'Others' && form.otherDescription.trim()
+          ? `Others (${form.otherDescription.trim()})`
+          : form.category;
+      return api.post('/parts', {
+        sku: form.sku,
+        name: form.name,
+        category: resolvedCategory,
+        unitCost: Number(form.unitCost || 0),
+        sellingPrice: Number(form.sellingPrice || 0),
+        gstRate: Number(form.gstRate || 0),
+        stockQty: Number(form.stockQty || 0),
+        minStock: Number(form.minStock || 0),
+      });
+    },
     onSuccess: () => {
-      setForm({ sku: '', name: '', category: '', unitCost: '0', sellingPrice: '0', stockQty: '0', minStock: '2' });
+      setForm({ sku: '', name: '', category: 'Accessories', batteryType: 'Lithium', otherDescription: '', unitCost: '0', sellingPrice: '0', gstRate: '18', stockQty: '0', minStock: '2' });
       setOpen(false);
       qc.invalidateQueries({ queryKey: ['parts'] });
     },
@@ -37,7 +54,14 @@ export function PartsPage() {
         <form onSubmit={(e) => { e.preventDefault(); createMut.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div><label className="block text-xs font-medium text-slate-400 mb-1">SKU *</label><input required placeholder="Unique part code" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Part Name *</label><input required placeholder="e.g. 48V Battery" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category</label><input placeholder="Battery, Brakes, Electrical..." value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category *</label><select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="Accessories">Accessories</option><option value="Batteries">Batteries</option><option value="Charger">Charger</option><option value="Others">Others</option></select></div>
+          {form.category === 'Batteries' && (
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery Type *</label><select value={form.batteryType} onChange={(e) => setForm({ ...form, batteryType: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="Lithium">Lithium</option><option value="Lead Acid">Lead Acid</option></select></div>
+          )}
+          {form.category === 'Others' && (
+            <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Description *</label><input required placeholder="Describe the part / item" value={form.otherDescription} onChange={(e) => setForm({ ...form, otherDescription: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          )}
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">GST %</label><input type="number" placeholder="18" value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Opening Stock</label><input type="number" placeholder="0" value={form.stockQty} onChange={(e) => setForm({ ...form, stockQty: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹</label><input type="number" placeholder="0" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹</label><input type="number" placeholder="0" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>

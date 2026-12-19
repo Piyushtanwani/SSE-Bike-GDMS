@@ -23,6 +23,7 @@ export function LoginPage() {
     setError('');
     try {
       await api.post('/auth/login', data);
+      sessionStorage.setItem('ssebike_tab_active', '1');
       await refreshAuth();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Login failed');

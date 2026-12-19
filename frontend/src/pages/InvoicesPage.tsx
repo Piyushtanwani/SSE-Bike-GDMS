@@ -44,25 +44,39 @@ export function InvoicesPage() {
   const [chequeDate, setChequeDate] = useState('');
   const [bankName, setBankName] = useState('');
   const [markPaid, setMarkPaid] = useState(true);
-  const [lines, setLines] = useState([{ productId: '', unitPrice: '', taxRate: '5', hsn: '871160', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', color: '' }]);
+  const getDefaultHsn = (category?: string, batteryType?: string, description?: string) => {
+    const desc = String(description || '').toLowerCase();
+    const bt = String(batteryType || '').toLowerCase();
+    if (category === 'E-Bike') return '87116020';
+    if (category === 'Batteries' && (bt === 'lead acid' || desc.includes('lead acid') || (!bt && !desc.includes('lithium')))) return '85072000';
+    if (category === 'Charger') return '85044030';
+    return '';
+  };
+
+  const emptyLine = { itemType: 'VEHICLE' as 'VEHICLE' | 'PART', productId: '', partId: '', category: 'E-Bike', qty: '1', serialNo: '', unitPrice: '', taxRate: '5', hsn: '87116020', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', color: '' };
+  const [lines, setLines] = useState([emptyLine]);
 
   const { data: invData } = useQuery({ queryKey: ['invoices'], queryFn: async () => (await api.get('/invoices')).data });
   const { data: custData } = useQuery({ queryKey: ['customers', ''], queryFn: async () => (await api.get('/customers')).data });
   const { data: stockData } = useQuery({ queryKey: ['products', 'IN_STOCK', ''], queryFn: async () => (await api.get('/products', { params: { status: 'IN_STOCK' } })).data });
+  const { data: partsData } = useQuery({ queryKey: ['parts'], queryFn: async () => (await api.get('/parts')).data });
 
   const createMut = useMutation({
     mutationFn: () => {
+      const validLines = lines.filter((l) => (l.itemType === 'PART' ? l.partId : l.productId));
       const meta = {
         paymentMode,
         chequeNo,
         chequeDate,
         bankName,
-        vehicleDetails: lines.filter((l) => l.productId).map((l) => ({
-          productId: Number(l.productId),
-          motorNo: l.motorNo,
-          batteryNo: l.batteryNo,
-          controllerNo: l.controllerNo,
-          chargerNo: l.chargerNo,
+        vehicleDetails: validLines.map((l) => ({
+          itemType: l.itemType,
+          category: l.category || 'E-Bike',
+          productId: l.itemType === 'VEHICLE' ? Number(l.productId) : null,
+          motorNo: l.category === 'E-Bike' ? l.motorNo : '',
+          batteryNo: l.category === 'E-Bike' ? l.batteryNo : '',
+          controllerNo: l.category === 'E-Bike' ? l.controllerNo : '',
+          chargerNo: l.category === 'E-Bike' ? l.chargerNo : '',
           color: l.color,
         })),
       };
@@ -78,20 +92,35 @@ export function InvoicesPage() {
         paymentMode,
         markPaid,
         notes: JSON.stringify(meta),
-        items: lines.filter((l) => l.productId).map((l) => ({
-          productId: Number(l.productId),
-          unitPrice: Number(l.unitPrice || 0),
-          taxRate: Number(l.taxRate || 0),
-          hsn: l.hsn,
-        })),
+        items: validLines.map((l) =>
+          l.itemType === 'PART'
+            ? {
+              itemType: 'PART',
+              partId: Number(l.partId),
+              qty: Number(l.qty || 1),
+              serialNo: l.serialNo || null,
+              unitPrice: Number(l.unitPrice || 0),
+              taxRate: Number(l.taxRate || 0),
+              hsn: l.hsn,
+            }
+            : {
+              itemType: 'VEHICLE',
+              productId: Number(l.productId),
+              qty: 1,
+              unitPrice: Number(l.unitPrice || 0),
+              taxRate: Number(l.taxRate || 0),
+              hsn: l.hsn,
+            }
+        ),
       });
     },
     onSuccess: () => {
-      setLines([{ productId: '', unitPrice: '', taxRate: '5', hsn: '871160', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', color: '' }]);
+      setLines([emptyLine]);
       setOpen(false);
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['customers'] });
       qc.invalidateQueries({ queryKey: ['products'] });
+      qc.invalidateQueries({ queryKey: ['parts'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
@@ -147,53 +176,120 @@ export function InvoicesPage() {
           <div className="space-y-3 pt-2 border-t border-slate-800/80">
             {lines.map((line, idx) => (
               <div key={idx} className="p-3 rounded-xl border border-slate-800 bg-slate-950/50 space-y-2">
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-                  <select
-                    required
-                    value={line.productId}
-                    onChange={(e) => {
-                      const prod = (stockData?.products || []).find((p: any) => p.id === Number(e.target.value));
-                      const pMeta = prod?.notes ? (() => { try { return JSON.parse(prod.notes); } catch { return {}; } })() : {};
-                      const next = [...lines];
-                      next[idx] = {
-                        ...next[idx],
-                        productId: e.target.value,
-                        unitPrice: prod ? String(prod.sellingPrice) : '',
-                        color: prod?.color || '',
-                        motorNo: pMeta.motorNo || '',
-                        batteryNo: pMeta.batteryNo || '',
-                        controllerNo: pMeta.controllerNo || '',
-                        chargerNo: pMeta.chargerNo || '',
-                      };
-                      setLines(next);
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm md:col-span-2"
-                  >
-                    <option value="">Select In-Stock Vehicle *</option>
-                    {(stockData?.products || []).map((p: any) => (
-                      <option key={p.id} value={p.id}>{p.model} · {p.serialNo} · ₹{Number(p.sellingPrice).toFixed(2)}</option>
-                    ))}
-                  </select>
-                  <input required type="number" placeholder="Rate ₹" value={line.unitPrice} onChange={(e) => { const next = [...lines]; next[idx].unitPrice = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
-                  <input type="number" placeholder="Tax %" value={line.taxRate} onChange={(e) => { const next = [...lines]; next[idx].taxRate = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-medium text-slate-400">Item Type:</label>
+                    <select
+                      value={line.itemType}
+                      onChange={(e) => {
+                        const next = [...lines];
+                        const t = e.target.value as 'VEHICLE' | 'PART';
+                        next[idx] = { ...emptyLine, itemType: t, taxRate: t === 'PART' ? '18' : '5', hsn: t === 'PART' ? '' : '87116020' };
+                        setLines(next);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs"
+                    >
+                      <option value="VEHICLE">Vehicle / Serialized Item</option>
+                      <option value="PART">Spare Part (Battery / Charger / Accessory)</option>
+                    </select>
+                  </div>
+                  {lines.length > 1 && (
+                    <button type="button" onClick={() => setLines(lines.filter((_, i) => i !== idx))} className="text-xs text-rose-400 hover:underline">Remove</button>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                  <input placeholder="Motor No." value={line.motorNo} onChange={(e) => { const next = [...lines]; next[idx].motorNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                  <input placeholder="Battery No." value={line.batteryNo} onChange={(e) => { const next = [...lines]; next[idx].batteryNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                  <input placeholder="Controller No." value={line.controllerNo} onChange={(e) => { const next = [...lines]; next[idx].controllerNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                  <input placeholder="Charger No." value={line.chargerNo} onChange={(e) => { const next = [...lines]; next[idx].chargerNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                  <input placeholder="Colour" value={line.color} onChange={(e) => { const next = [...lines]; next[idx].color = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                </div>
+
+                {line.itemType === 'PART' ? (
+                  <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
+                    <select
+                      required
+                      value={line.partId}
+                      onChange={(e) => {
+                        const part = (partsData?.parts || []).find((p: any) => p.id === Number(e.target.value));
+                        const next = [...lines];
+                        next[idx] = {
+                          ...next[idx],
+                          partId: e.target.value,
+                          unitPrice: part ? String(part.sellingPrice) : '',
+                          taxRate: part ? String(part.gstRate ?? 18) : '18',
+                        };
+                        setLines(next);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm md:col-span-2"
+                    >
+                      <option value="">Select Spare Part *</option>
+                      {(partsData?.parts || []).map((p: any) => (
+                        <option key={p.id} value={p.id}>{p.sku} · {p.name} (Stock: {p.stockQty}) · ₹{Number(p.sellingPrice).toFixed(2)}</option>
+                      ))}
+                    </select>
+                    <input required type="number" min={1} placeholder="Qty" value={line.qty} onChange={(e) => { const next = [...lines]; next[idx].qty = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                    <input required type="number" placeholder="Rate ₹" value={line.unitPrice} onChange={(e) => { const next = [...lines]; next[idx].unitPrice = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                    <input type="number" placeholder="Tax %" value={line.taxRate} onChange={(e) => { const next = [...lines]; next[idx].taxRate = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                    <input placeholder="HSN (optional)" value={line.hsn} onChange={(e) => { const next = [...lines]; next[idx].hsn = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs md:col-span-2" />
+                    <input placeholder="Serial / Batch No. (optional)" value={line.serialNo} onChange={(e) => { const next = [...lines]; next[idx].serialNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs md:col-span-3" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                      <select
+                        required
+                        value={line.productId}
+                        onChange={(e) => {
+                          const prod = (stockData?.products || []).find((p: any) => p.id === Number(e.target.value));
+                          const pMeta = prod?.notes ? (() => { try { return JSON.parse(prod.notes); } catch { return {}; } })() : {};
+                          const prodCat = prod?.category || 'E-Bike';
+                          const next = [...lines];
+                          next[idx] = {
+                            ...next[idx],
+                            productId: e.target.value,
+                            category: prodCat,
+                            hsn: getDefaultHsn(prodCat, pMeta.batteryType, prod?.model),
+                            unitPrice: prod ? String(prod.sellingPrice) : '',
+                            color: prod?.color || '',
+                            motorNo: prodCat === 'E-Bike' ? (pMeta.motorNo || '') : '',
+                            batteryNo: prodCat === 'E-Bike' ? (pMeta.batteryNo || '') : '',
+                            controllerNo: prodCat === 'E-Bike' ? (pMeta.controllerNo || '') : '',
+                            chargerNo: prodCat === 'E-Bike' ? (pMeta.chargerNo || '') : '',
+                          };
+                          setLines(next);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm md:col-span-2"
+                      >
+                        <option value="">Select In-Stock Item *</option>
+                        {(stockData?.products || []).map((p: any) => (
+                          <option key={p.id} value={p.id}>[{p.category || 'E-Bike'}] {p.model} · {p.serialNo} · ₹{Number(p.sellingPrice).toFixed(2)}</option>
+                        ))}
+                      </select>
+                      <input required type="number" placeholder="Rate ₹" value={line.unitPrice} onChange={(e) => { const next = [...lines]; next[idx].unitPrice = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                      <input type="number" placeholder="Tax %" value={line.taxRate} onChange={(e) => { const next = [...lines]; next[idx].taxRate = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                    </div>
+                    {line.category === 'E-Bike' && (
+                      <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+                        <input placeholder="Motor No." value={line.motorNo} onChange={(e) => { const next = [...lines]; next[idx].motorNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                        <input placeholder="Battery No." value={line.batteryNo} onChange={(e) => { const next = [...lines]; next[idx].batteryNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                        <input placeholder="Controller No." value={line.controllerNo} onChange={(e) => { const next = [...lines]; next[idx].controllerNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                        <input placeholder="Charger No." value={line.chargerNo} onChange={(e) => { const next = [...lines]; next[idx].chargerNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                        <input placeholder="Colour" value={line.color} onChange={(e) => { const next = [...lines]; next[idx].color = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ))}
+            <button
+              type="button"
+              onClick={() => setLines([...lines, { ...emptyLine, itemType: 'PART', taxRate: '18', hsn: '' }])}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Another Item / Spare Part
+            </button>
           </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                  <div><label className="block text-[11px] text-slate-400 mb-1">Payment Mode</label><select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank Transfer</option><option>Card</option></select></div>
-                  <div><label className="block text-[11px] text-slate-400 mb-1">Cheque / Ref No.</label><input placeholder="Ref / Cheque no." value={chequeNo} onChange={(e) => setChequeNo(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                  <div><label className="block text-[11px] text-slate-400 mb-1">Cheque Date</label><input type="date" value={chequeDate} onChange={(e) => setChequeDate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                  <div><label className="block text-[11px] text-slate-400 mb-1">Bank Name</label><input placeholder="Bank name" value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <div><label className="block text-[11px] text-slate-400 mb-1">Payment Mode</label><select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank Transfer</option><option>Card</option></select></div>
+            <div><label className="block text-[11px] text-slate-400 mb-1">Cheque / Ref No.</label><input placeholder="Ref / Cheque no." value={chequeNo} onChange={(e) => setChequeNo(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+            <div><label className="block text-[11px] text-slate-400 mb-1">Cheque Date</label><input type="date" value={chequeDate} onChange={(e) => setChequeDate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+            <div><label className="block text-[11px] text-slate-400 mb-1">Bank Name</label><input placeholder="Bank name" value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
             <label className="flex items-center gap-2 text-sm text-slate-300">
@@ -240,7 +336,7 @@ export function InvoicesPage() {
                     <span className="inline-block bg-emerald-700 text-white px-2.5 py-0.5 font-bold rounded text-xs">
                       {viewInv.invoiceType === 'GST' ? 'TAX INVOICE' : 'RETAIL INVOICE'}
                     </span>
-                    <div className="mt-1.5 font-semibold text-slate-700">M.: 7041414111 / 7041414171</div>
+                    <div className="mt-1.5 font-semibold text-slate-700">M.: 7041414111</div>
                   </div>
                   <div className="text-center">
                     <h2 className="text-2xl font-black text-emerald-800 tracking-tight">S.S. E-BIKE</h2>
@@ -277,19 +373,59 @@ export function InvoicesPage() {
                   <tbody>
                     {(viewInv.items || []).map((it: any, idx: number) => {
                       const vd = meta?.vehicleDetails?.[idx] || {};
+                      const pMeta = it.product?.notes ? (() => { try { return JSON.parse(it.product.notes); } catch { return {}; } })() : {};
+                      const cat = it.product?.category || vd.category || (vd.itemType === 'PART' || !it.productId ? 'PART' : 'E-Bike');
+                      const isPart = cat === 'PART';
+                      const isBattery = cat === 'Batteries';
+                      const isCharger = cat === 'Charger';
+                      const isOtherOrAcc = cat === 'Accessories' || cat === 'Others';
                       return (
                         <tr key={it.id} className="border-b border-emerald-200 align-top">
                           <td className="py-2 px-2 border-r border-emerald-600 space-y-0.5">
-                            <div><strong>Model :</strong> {it.description}</div>
-                            <div><strong>Chassis No. :</strong> {it.serialNo || '—'}</div>
-                            <div><strong>Motor No. :</strong> {vd.motorNo || '—'}</div>
-                            <div><strong>Battery No. :</strong> {vd.batteryNo || '—'}</div>
-                            <div><strong>Controller No. :</strong> {vd.controllerNo || '—'}</div>
-                            <div><strong>Charger No. :</strong> {vd.chargerNo || '—'}</div>
-                            <div><strong>Colour :</strong> {vd.color || '—'}</div>
+                            {isPart ? (
+                              <>
+                                <div><strong>Item :</strong> {it.description}</div>
+                                <div><strong>Qty :</strong> {it.qty}</div>
+                                {it.serialNo && <div><strong>SKU / Serial :</strong> {it.serialNo}</div>}
+                              </>
+                            ) : isBattery ? (
+                              <>
+                                <div><strong>Battery :</strong> {it.description}</div>
+                                {pMeta.batteryType && <div><strong>Battery Type :</strong> {pMeta.batteryType}</div>}
+                                {pMeta.spec && <div><strong>Capacity :</strong> {pMeta.spec}</div>}
+                                <div><strong>Battery Serial No. :</strong> {it.serialNo || '—'}</div>
+                                {(it.product?.color || vd.color) && <div><strong>Colour :</strong> {it.product?.color || vd.color}</div>}
+                              </>
+                            ) : isCharger ? (
+                              <>
+                                <div><strong>Charger :</strong> {it.description}</div>
+                                {pMeta.spec && <div><strong>Rating :</strong> {pMeta.spec}</div>}
+                                <div><strong>Charger Serial No. :</strong> {it.serialNo || '—'}</div>
+                              </>
+                            ) : isOtherOrAcc ? (
+                              <>
+                                <div><strong>Item :</strong> {it.description}</div>
+                                {pMeta.otherDescription && <div><strong>Description :</strong> {pMeta.otherDescription}</div>}
+                                <div><strong>Serial / Code :</strong> {it.serialNo || '—'}</div>
+                              </>
+                            ) : (
+                              <>
+                                <div><strong>Model :</strong> {it.description}</div>
+                                <div><strong>Chassis No. :</strong> {it.serialNo || '—'}</div>
+                                <div><strong>Motor No. :</strong> {vd.motorNo || pMeta.motorNo || '—'}</div>
+                                <div><strong>Battery No. :</strong> {vd.batteryNo || pMeta.batteryNo || '—'}</div>
+                                <div><strong>Controller No. :</strong> {vd.controllerNo || pMeta.controllerNo || '—'}</div>
+                                <div><strong>Charger No. :</strong> {vd.chargerNo || pMeta.chargerNo || '—'}</div>
+                                <div><strong>Colour :</strong> {vd.color || it.product?.color || '—'}</div>
+                              </>
+                            )}
                           </td>
-                          <td className="py-2 px-2 border-r border-emerald-600">{it.hsn || '871160'}</td>
-                          <td className="py-2 px-2 border-r border-emerald-600 text-right">₹{Number(it.unitPrice).toFixed(2)}</td>
+                          <td className="py-2 px-2 border-r border-emerald-600">{(() => {
+                            const autoHsn = getDefaultHsn(cat, pMeta.batteryType, it.description);
+                            if (autoHsn) return (!it.hsn || it.hsn === '871160') ? autoHsn : it.hsn;
+                            return (it.hsn && it.hsn !== '871160') ? it.hsn : '—';
+                          })()}</td>
+                          <td className="py-2 px-2 border-r border-emerald-600 text-right">₹{Number(it.unitPrice).toFixed(2)}{isPart ? ` × ${it.qty}` : ''}</td>
                           <td className="py-2 px-2 text-right font-semibold">₹{Number(it.lineTotal).toFixed(2)}</td>
                         </tr>
                       );
@@ -305,11 +441,26 @@ export function InvoicesPage() {
                     <div className="pt-1 font-bold text-emerald-900">GSTIN No. : 24PQSPS6112L1ZX</div>
                   </div>
                   <div className="divide-y divide-emerald-600">
-                    <div className="flex justify-between px-2 py-1 bg-emerald-700 text-white font-bold"><span>TOTAL</span><span>₹{Number(viewInv.subtotal).toFixed(2)}</span></div>
-                    <div className="flex justify-between px-2 py-1"><span>SGST</span><span>₹{Number(viewInv.sgst).toFixed(2)}</span></div>
-                    <div className="flex justify-between px-2 py-1"><span>CGST</span><span>₹{Number(viewInv.cgst).toFixed(2)}</span></div>
-                    <div className="flex justify-between px-2 py-1"><span>IGST</span><span>₹{Number(viewInv.igst).toFixed(2)}</span></div>
-                    <div className="flex justify-between px-2 py-1 bg-emerald-800 text-white font-bold"><span>G. TOTAL</span><span>₹{Number(viewInv.total).toFixed(2)}</span></div>
+                    {(() => {
+                      const sub = Number(viewInv.subtotal || 0);
+                      const sgstAmt = Number(viewInv.sgst || 0);
+                      const cgstAmt = Number(viewInv.cgst || 0);
+                      const igstAmt = Number(viewInv.igst || 0);
+                      const rates = Array.from(new Set((viewInv.items || []).map((it: any) => Number(it.taxRate || 0))));
+                      const uniformRate = rates.length === 1 ? (rates[0] as number) : null;
+                      const sgstPct = sgstAmt > 0 ? (uniformRate !== null ? uniformRate / 2 : sub > 0 ? Math.round((sgstAmt / sub) * 10000) / 100 : 0) : 0;
+                      const cgstPct = cgstAmt > 0 ? (uniformRate !== null ? uniformRate / 2 : sub > 0 ? Math.round((cgstAmt / sub) * 10000) / 100 : 0) : 0;
+                      const igstPct = igstAmt > 0 ? (uniformRate !== null ? uniformRate : sub > 0 ? Math.round((igstAmt / sub) * 10000) / 100 : 0) : 0;
+                      return (
+                        <>
+                          <div className="flex justify-between px-2 py-1 bg-emerald-700 text-white font-bold"><span>TOTAL</span><span>₹{sub.toFixed(2)}</span></div>
+                          <div className="flex justify-between px-2 py-1"><span>SGST{sgstPct > 0 ? ` (${sgstPct}%)` : ''}</span><span>₹{sgstAmt.toFixed(2)}</span></div>
+                          <div className="flex justify-between px-2 py-1"><span>CGST{cgstPct > 0 ? ` (${cgstPct}%)` : ''}</span><span>₹{cgstAmt.toFixed(2)}</span></div>
+                          <div className="flex justify-between px-2 py-1"><span>IGST{igstPct > 0 ? ` (${igstPct}%)` : ''}</span><span>₹{igstAmt.toFixed(2)}</span></div>
+                          <div className="flex justify-between px-2 py-1 bg-emerald-800 text-white font-bold"><span>G. TOTAL</span><span>₹{Number(viewInv.total).toFixed(2)}</span></div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -323,9 +474,10 @@ export function InvoicesPage() {
                     <div>1. Insurance, Accessories & Other charges are extra.</div>
                     <div>2. Sold Goods shall not be taken back.</div>
                     <div>3. All disputes are subject to jurisdiction of Ahmedabad.</div>
-                    <div>4. Motor - 1yr, Charger - 1yr, Controller - 1yr, Battery - 1yr Warranty.</div>
-                    <div>5. Wearing a helmet is mandatory. · 6. Do not alter vehicle speed. · 7. NON RTO vehicle.</div>
-                    <div>8. If the vehicle is under warranty, you must bring the bill.</div>
+                    <div>4. Wearing a helmet is mandatory. · 5. Do not alter vehicle speed. · 6. NON RTO vehicle.</div>
+                    <div>7. If the vehicle is under warranty, you must bring the bill.</div>
+                    <div>8. Warranty does not cover bulging, physical damage, breakage, burning, or damage caused by misuse / improper charging.</div>
+                    <div>9. Please keep this bill safely for warranty claims. Battery serial number must match the details written above.</div>
                     <div className="font-semibold pt-0.5">નોંધ : એકવાર ગાડી ખરીદ્યા પછી પરત લેવામાં આવશે નહીં.</div>
                   </div>
                   <div className="text-right shrink-0 pl-4">
@@ -388,42 +540,42 @@ export function InvoicesPage() {
                   );
                 })
                 .map((inv: any) => (
-                <tr key={inv.id} className="hover:bg-slate-800/30 transition">
-                  <td className="font-medium text-emerald-400">{inv.invoiceNo}</td>
-                  <td className="text-slate-300">{String(inv.invoiceDate).slice(0, 10)}</td>
-                  <td className="text-white">{inv.customerName}</td>
-                  <td className="text-slate-300">{inv.invoiceType}</td>
-                  <td className="font-semibold text-white">₹{Number(inv.total).toFixed(2)}</td>
-                  <td className="text-slate-300">₹{Number(inv.paidAmount).toFixed(2)}</td>
-                  <td><StatusBadge status={inv.paymentStatus} /></td>
-                  <td className="flex gap-2">
-                    <button onClick={() => setViewInv(inv)} className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition">
-                      <Printer className="h-3 w-3" /> View / Print
-                    </button>
-                    {canEdit && (
-                      <button
-                        onClick={() => {
-                          setEditTarget(inv);
-                          setEditForm({
-                            invoiceNo: inv.invoiceNo || '',
-                            invoiceDate: String(inv.invoiceDate).slice(0, 10),
-                            customerName: inv.customerName || '',
-                            phone: inv.phone || '',
-                            address: inv.address || '',
-                            customerGstin: inv.customerGstin || '',
-                            placeOfSupply: inv.placeOfSupply || 'Gujarat',
-                            paymentMode: inv.paymentMode || 'Cash',
-                            paymentStatus: inv.paymentStatus || 'PAID',
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
-                      >
-                        <Pencil className="h-3 w-3" /> Edit
+                  <tr key={inv.id} className="hover:bg-slate-800/30 transition">
+                    <td className="font-medium text-emerald-400">{inv.invoiceNo}</td>
+                    <td className="text-slate-300">{String(inv.invoiceDate).slice(0, 10)}</td>
+                    <td className="text-white">{inv.customerName}</td>
+                    <td className="text-slate-300">{inv.invoiceType}</td>
+                    <td className="font-semibold text-white">₹{Number(inv.total).toFixed(2)}</td>
+                    <td className="text-slate-300">₹{Number(inv.paidAmount).toFixed(2)}</td>
+                    <td><StatusBadge status={inv.paymentStatus} /></td>
+                    <td className="flex gap-2">
+                      <button onClick={() => setViewInv(inv)} className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition">
+                        <Printer className="h-3 w-3" /> View / Print
                       </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                      {canEdit && (
+                        <button
+                          onClick={() => {
+                            setEditTarget(inv);
+                            setEditForm({
+                              invoiceNo: inv.invoiceNo || '',
+                              invoiceDate: String(inv.invoiceDate).slice(0, 10),
+                              customerName: inv.customerName || '',
+                              phone: inv.phone || '',
+                              address: inv.address || '',
+                              customerGstin: inv.customerGstin || '',
+                              placeOfSupply: inv.placeOfSupply || 'Gujarat',
+                              paymentMode: inv.paymentMode || 'Cash',
+                              paymentStatus: inv.paymentStatus || 'PAID',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
               {(invData?.invoices || []).length === 0 && (
                 <tr><td colSpan={8} className="py-8 text-center text-slate-500">No invoices yet.</td></tr>
               )}
