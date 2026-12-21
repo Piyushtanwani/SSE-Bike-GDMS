@@ -4,8 +4,6 @@ import { ShoppingCart, Plus, IndianRupee, Upload, FileText, Download } from 'luc
 import { api } from '../lib/api';
 import { PageHeader, SectionCard, StatusBadge, Modal, SearchBar } from '../components/ui/Frames';
 
-const PRODUCT_CATEGORIES = ['E-Bike', 'Batteries', 'Charger', 'Accessories', 'Others'];
-
 function parseNotes(notes?: string | null): Record<string, any> {
   if (!notes) return {};
   try { return JSON.parse(notes); } catch { return { note: notes }; }
