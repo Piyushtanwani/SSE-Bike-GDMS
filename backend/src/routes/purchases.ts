@@ -31,7 +31,7 @@ const createPurchaseSchema = z.object({
   supplierInvoice: z.string().trim().optional().nullable(),
   purchaseDate: z.string().min(1),
   taxRate: z.coerce.number().min(0).max(100).default(0),
-  notes: z.string().max(500).optional().nullable(),
+  notes: z.string().max(4000000).optional().nullable(),
   items: z.array(purchaseItemSchema).min(1),
 });
 
@@ -86,43 +86,48 @@ router.post('/', async (req, res) => {
         },
       });
 
-      for (const item of parsed.data.items) {
-        const product = await tx.product.create({
-          data: {
-            model: item.model,
-            category: item.category || null,
-            serialNo: item.serialNo,
-            color: item.color || null,
-            purchasePrice: item.unitCost,
-            sellingPrice: item.sellingPrice,
-            warrantyMonths: item.warrantyMonths,
-            status: ProductStatus.IN_STOCK,
-            supplierId: parsed.data.supplierId || null,
-            purchaseDate: pDate,
-            notes: JSON.stringify({
-              motorNo: item.motorNo || '',
-              batteryNo: item.batteryNo || '',
-              controllerNo: item.controllerNo || '',
-              chargerNo: item.chargerNo || '',
-              batteryType: item.batteryType || '',
-              otherDescription: item.otherDescription || '',
-            }),
-          },
-        });
-        await tx.purchaseItem.create({
-          data: {
-            purchaseId: purchase.id,
-            productId: product.id,
-            model: item.model,
-            serialNo: item.serialNo,
-            qty: 1,
-            unitCost: item.unitCost,
-          },
-        });
-      }
+      await tx.product.createMany({
+        data: parsed.data.items.map((item) => ({
+          model: item.model,
+          category: item.category || null,
+          serialNo: item.serialNo,
+          color: item.color || null,
+          purchasePrice: item.unitCost,
+          sellingPrice: item.sellingPrice,
+          warrantyMonths: item.warrantyMonths,
+          status: ProductStatus.IN_STOCK,
+          supplierId: parsed.data.supplierId || null,
+          purchaseDate: pDate,
+          notes: JSON.stringify({
+            motorNo: item.motorNo || '',
+            batteryNo: item.batteryNo || '',
+            controllerNo: item.controllerNo || '',
+            chargerNo: item.chargerNo || '',
+            batteryType: item.batteryType || '',
+            otherDescription: item.otherDescription || '',
+          }),
+        })),
+      });
+
+      const createdProducts = await tx.product.findMany({
+        where: { serialNo: { in: parsed.data.items.map((i) => i.serialNo) } },
+        select: { id: true, serialNo: true },
+      });
+      const productIdBySerial = new Map(createdProducts.map((p) => [p.serialNo, p.id]));
+
+      await tx.purchaseItem.createMany({
+        data: parsed.data.items.map((item) => ({
+          purchaseId: purchase.id,
+          productId: productIdBySerial.get(item.serialNo) ?? null,
+          model: item.model,
+          serialNo: item.serialNo,
+          qty: 1,
+          unitCost: item.unitCost,
+        })),
+      });
 
       return purchase;
-    });
+    }, { timeout: 60000, maxWait: 10000 });
 
     await logAudit(req.user?.username, 'PURCHASE_RECEIVED', result.purchaseNo);
     res.status(201).json({ purchase: result });
@@ -179,6 +184,38 @@ router.post('/:id/payments', requireRoles(Role.OWNER, Role.MANAGER), async (req,
     else if (err.message === 'OVERPAYMENT') res.status(400).json({ error: 'Payment exceeds outstanding balance' });
     else res.status(400).json({ error: 'Failed to record supplier payment' });
   }
+});
+
+const uploadBillSchema = z.object({
+  billFileName: z.string().trim().min(1).max(200),
+  billDataUrl: z.string().min(1).max(4000000),
+});
+
+router.post('/:id/bill', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) => {
+  const id = Number(req.params.id);
+  const parsed = uploadBillSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid bill file' });
+    return;
+  }
+  const existing = await prisma.purchase.findUnique({ where: { id } });
+  if (!existing) {
+    res.status(404).json({ error: 'Purchase not found' });
+    return;
+  }
+  let meta: Record<string, any> = {};
+  if (existing.notes) {
+    try { meta = JSON.parse(existing.notes); } catch { meta = { note: existing.notes }; }
+  }
+  meta.billFileName = parsed.data.billFileName;
+  meta.billDataUrl = parsed.data.billDataUrl;
+
+  const updated = await prisma.purchase.update({
+    where: { id },
+    data: { notes: JSON.stringify(meta) },
+  });
+  await logAudit(req.user?.username, 'UPLOAD_PURCHASE_BILL', `${updated.purchaseNo}: ${parsed.data.billFileName}`);
+  res.json({ purchase: updated });
 });
 
 export default router;

@@ -307,6 +307,7 @@ router.post('/', requireRoles(Role.OWNER, Role.MANAGER, Role.SALES_EMPLOYEE), as
               phone,
               serialNo: rec.product.serialNo,
               saleInvoice: invoiceNo,
+              component: rec.product.category || 'E-Bike',
               startDate: invDate,
               endDate,
               issue: 'Warranty registration',

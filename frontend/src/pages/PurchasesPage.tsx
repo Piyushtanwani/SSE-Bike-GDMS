@@ -1,45 +1,133 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ShoppingCart, Plus, IndianRupee } from 'lucide-react';
+import { ShoppingCart, Plus, IndianRupee, Upload, FileText, Download } from 'lucide-react';
 import { api } from '../lib/api';
 import { PageHeader, SectionCard, StatusBadge, Modal, SearchBar } from '../components/ui/Frames';
+
+const PRODUCT_CATEGORIES = ['E-Bike', 'Batteries', 'Charger', 'Accessories', 'Others'];
+
+function parseNotes(notes?: string | null): Record<string, any> {
+  if (!notes) return {};
+  try { return JSON.parse(notes); } catch { return { note: notes }; }
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+const emptyItem = {
+  model: '',
+  category: 'E-Bike',
+  batteryType: 'Lithium',
+  otherDescription: '',
+  serialNo: '',
+  serialPrefix: '',
+  qty: '1',
+  serialsText: '',
+  color: '',
+  motorNo: '',
+  batteryNo: '',
+  controllerNo: '',
+  chargerNo: '',
+  unitCost: '',
+  sellingPrice: '',
+  warrantyMonths: '24',
+};
 
 export function PurchasesPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [payTarget, setPayTarget] = useState<any>(null);
+  const [billTarget, setBillTarget] = useState<any>(null);
   const [payForm, setPayForm] = useState({ amount: '', paymentDate: new Date().toISOString().slice(0, 10), paymentMode: 'Bank Transfer', reference: '' });
   const [supplierId, setSupplierId] = useState('');
   const [supplierInvoice, setSupplierInvoice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
   const [taxRate, setTaxRate] = useState('5');
-  const [item, setItem] = useState({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', unitCost: '', sellingPrice: '', warrantyMonths: '24' });
+  const [billFile, setBillFile] = useState<{ name: string; dataUrl: string } | null>(null);
+  const [billError, setBillError] = useState('');
+  const [items, setItems] = useState([emptyItem]);
 
   const { data: purchasesData } = useQuery({ queryKey: ['purchases'], queryFn: async () => (await api.get('/purchases')).data });
   const { data: suppliersData } = useQuery({ queryKey: ['suppliers', ''], queryFn: async () => (await api.get('/suppliers')).data });
 
+  const handleBillSelect = async (file: File | undefined, onLoaded: (f: { name: string; dataUrl: string }) => void) => {
+    setBillError('');
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setBillError('Bill file must be 2 MB or smaller.');
+      return;
+    }
+    const dataUrl = await fileToDataUrl(file);
+    onLoaded({ name: file.name, dataUrl });
+  };
+
+  const expandItems = () => {
+    const expanded: any[] = [];
+    for (const it of items) {
+      const pasted = it.serialsText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+      const count = Math.max(1, Number(it.qty || 1));
+      let serials: string[] = [];
+
+      if (pasted.length > 0) {
+        serials = pasted;
+      } else if (count > 1) {
+        const prefix = (it.serialPrefix || it.serialNo || `SSEV-${Date.now().toString().slice(-4)}`).trim();
+        serials = Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`);
+      } else {
+        serials = [it.serialNo.trim()];
+      }
+
+      for (const sn of serials) {
+        if (!sn) continue;
+        expanded.push({
+          model: it.model,
+          category: it.category,
+          batteryType: it.category === 'Batteries' ? it.batteryType : '',
+          otherDescription: it.category === 'Others' ? it.otherDescription : '',
+          serialNo: sn,
+          color: it.color,
+          motorNo: it.category === 'E-Bike' ? it.motorNo : '',
+          batteryNo: it.category === 'E-Bike' ? it.batteryNo : '',
+          controllerNo: it.category === 'E-Bike' ? it.controllerNo : '',
+          chargerNo: it.category === 'E-Bike' ? it.chargerNo : '',
+          unitCost: Number(it.unitCost),
+          sellingPrice: Number(it.sellingPrice || 0),
+          warrantyMonths: Number(it.warrantyMonths || 24),
+        });
+      }
+    }
+    return expanded;
+  };
+
   const createMut = useMutation({
-    mutationFn: () =>
-      api.post('/purchases', {
+    mutationFn: () => {
+      const expandedItems = expandItems();
+      const notesObj = billFile ? { billFileName: billFile.name, billDataUrl: billFile.dataUrl } : null;
+      return api.post('/purchases', {
         supplierId: supplierId ? Number(supplierId) : null,
         supplierInvoice,
         purchaseDate,
         taxRate: Number(taxRate || 0),
-        items: [{
-          ...item,
-          batteryType: item.category === 'Batteries' ? item.batteryType : '',
-          otherDescription: item.category === 'Others' ? item.otherDescription : '',
-          unitCost: Number(item.unitCost),
-          sellingPrice: Number(item.sellingPrice || 0),
-          warrantyMonths: Number(item.warrantyMonths || 24),
-        }],
-      }),
+        notes: notesObj ? JSON.stringify(notesObj) : null,
+        items: expandedItems,
+      });
+    },
     onSuccess: () => {
-      setItem({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', unitCost: '', sellingPrice: '', warrantyMonths: '24' });
+      setItems([emptyItem]);
+      setSupplierInvoice('');
+      setBillFile(null);
+      setBillError('');
       setOpen(false);
       qc.invalidateQueries({ queryKey: ['purchases'] });
       qc.invalidateQueries({ queryKey: ['products'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 
@@ -52,63 +140,143 @@ export function PurchasesPage() {
     },
   });
 
+  const uploadBillMut = useMutation({
+    mutationFn: (payload: { id: number; name: string; dataUrl: string }) =>
+      api.post(`/purchases/${payload.id}/bill`, { billFileName: payload.name, billDataUrl: payload.dataUrl }),
+    onSuccess: () => {
+      setBillTarget(null);
+      setBillError('');
+      qc.invalidateQueries({ queryKey: ['purchases'] });
+    },
+  });
+
+  const updateItem = (idx: number, patch: Partial<typeof emptyItem>) => {
+    const next = [...items];
+    next[idx] = { ...next[idx], ...patch };
+    setItems(next);
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Purchases & Stock Inward"
-        subtitle="Record supplier bills and receive serialized vehicles into inventory"
+        subtitle="Record supplier bills, bulk inward stock, and upload supplier invoices"
         icon={ShoppingCart}
         actions={
-          <button onClick={() => setOpen(true)} className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition">
-            <Plus className="h-4 w-4" /> Record Purchase
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => {
+                setBillError('');
+                setItems([{ ...emptyItem, qty: '50' }]);
+                setOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800 transition"
+            >
+              <Plus className="h-4 w-4" /> Bulk Purchase
+            </button>
+            <button onClick={() => { setBillError(''); setItems([emptyItem]); setOpen(true); }} className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition">
+              <Plus className="h-4 w-4" /> Record Purchase
+            </button>
+          </div>
         }
       />
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Record New Purchase">
-        <form onSubmit={(e) => { e.preventDefault(); createMut.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier</label><select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="">Select Supplier</option>{(suppliersData?.suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier Invoice No</label><input placeholder="Invoice number" value={supplierInvoice} onChange={(e) => setSupplierInvoice(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Date *</label><input type="date" required value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Tax %</label><input type="number" placeholder="5" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Category *</label><select value={item.category} onChange={(e) => setItem({ ...item, category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="E-Bike">E-Bike</option><option value="Batteries">Batteries</option><option value="Charger">Charger</option><option value="Accessories">Accessories</option><option value="Others">Others</option></select></div>
-          {item.category === 'Batteries' && (
-            <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery Type *</label><select value={item.batteryType} onChange={(e) => setItem({ ...item, batteryType: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="Lithium">Lithium</option><option value="Lead Acid">Lead Acid</option></select></div>
-          )}
-          {item.category === 'Others' && (
-            <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Description *</label><input required placeholder="Describe the item" value={item.otherDescription} onChange={(e) => setItem({ ...item, otherDescription: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          )}
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Model / Name *</label><input required placeholder="e.g. ZAppy" value={item.model} onChange={(e) => setItem({ ...item, model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Serial / Chassis No *</label><input required placeholder="Unique serial number" value={item.serialNo} onChange={(e) => setItem({ ...item, serialNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input placeholder="e.g. Matte Black" value={item.color} onChange={(e) => setItem({ ...item, color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          {item.category === 'E-Bike' && (
-            <>
-              <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => setItem({ ...item, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-              <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={item.batteryNo} onChange={(e) => setItem({ ...item, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-              <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={item.controllerNo} onChange={(e) => setItem({ ...item, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-              <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={item.chargerNo} onChange={(e) => setItem({ ...item, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-            </>
-          )}
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" placeholder="0" value={item.unitCost} onChange={(e) => setItem({ ...item, unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" placeholder="0" value={item.sellingPrice} onChange={(e) => setItem({ ...item, sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={item.warrantyMonths} onChange={(e) => setItem({ ...item, warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-          <div className="md:col-span-2 flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
-            <button disabled={createMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
-              {createMut.isPending ? 'Saving...' : 'Save Purchase'}
+      <Modal open={open} onClose={() => setOpen(false)} title="Record New Purchase (Single / Bulk)">
+        {createMut.isError && (
+          <div className="mb-3 rounded-lg bg-red-950/60 border border-red-800 p-3 text-sm text-red-300">
+            {(createMut.error as any)?.response?.data?.error || 'Failed to save purchase'}
+          </div>
+        )}
+        <form onSubmit={(e) => { e.preventDefault(); createMut.mutate(); }} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier</label><select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="">Select Supplier</option>{(suppliersData?.suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier Invoice No *</label><input required placeholder="e.g. GV-INV-882" value={supplierInvoice} onChange={(e) => setSupplierInvoice(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Date *</label><input type="date" required value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Tax %</label><input type="number" placeholder="5" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          </div>
+
+          <div className="space-y-3 pt-2 border-t border-slate-800/80">
+            {items.map((item, idx) => {
+              const isBulk = Number(item.qty || 1) > 1;
+              return (
+                <div key={idx} className="p-3 rounded-xl border border-slate-800 bg-slate-950/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-emerald-400">Item {idx + 1}</span>
+                    {items.length > 1 && (
+                      <button type="button" onClick={() => setItems(items.filter((_, i) => i !== idx))} className="text-xs text-rose-400 hover:underline">Remove</button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Category *</label><select value={item.category} onChange={(e) => updateItem(idx, { category: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option value="E-Bike">E-Bike</option><option value="Batteries">Batteries</option><option value="Charger">Charger</option><option value="Accessories">Accessories</option><option value="Others">Others</option></select></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Model / Name *</label><input required placeholder="e.g. ZAppy / 48V Battery" value={item.model} onChange={(e) => updateItem(idx, { model: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    {item.category === 'Batteries' && (
+                      <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery Type *</label><select value={item.batteryType} onChange={(e) => updateItem(idx, { batteryType: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option value="Lithium">Lithium</option><option value="Lead Acid">Lead Acid</option></select></div>
+                    )}
+                    {item.category === 'Others' && (
+                      <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Description *</label><input required placeholder="Describe the item" value={item.otherDescription} onChange={(e) => updateItem(idx, { otherDescription: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    )}
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Quantity *</label><input required type="number" min={1} value={item.qty} onChange={(e) => updateItem(idx, { qty: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">{isBulk ? 'Serial Prefix (for auto-numbering)' : 'Serial / Chassis No *'}</label><input required={!isBulk && !item.serialsText.trim()} placeholder={isBulk ? 'e.g. SSEV-2026' : 'Unique serial number'} value={isBulk ? item.serialPrefix : item.serialNo} onChange={(e) => updateItem(idx, isBulk ? { serialPrefix: e.target.value } : { serialNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    {isBulk && (
+                      <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Or Paste Exact Serial Numbers (one per line, optional)</label><textarea rows={2} placeholder="SN-001&#10;SN-002&#10;SN-003" value={item.serialsText} onChange={(e) => updateItem(idx, { serialsText: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs" /></div>
+                    )}
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input placeholder="e.g. Matte Black" value={item.color} onChange={(e) => updateItem(idx, { color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={item.warrantyMonths} onChange={(e) => updateItem(idx, { warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" placeholder="0" value={item.unitCost} onChange={(e) => updateItem(idx, { unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" placeholder="0" value={item.sellingPrice} onChange={(e) => updateItem(idx, { sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    {item.category === 'E-Bike' && !isBulk && (
+                      <>
+                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => updateItem(idx, { motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={item.batteryNo} onChange={(e) => updateItem(idx, { batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={item.controllerNo} onChange={(e) => updateItem(idx, { controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={item.chargerNo} onChange={(e) => updateItem(idx, { chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            <button type="button" onClick={() => setItems([...items, emptyItem])} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
+              <Plus className="h-3.5 w-3.5" /> Add Another Item
             </button>
+          </div>
+
+          <div className="pt-2 border-t border-slate-800/80 space-y-2">
+            <label className="block text-xs font-medium text-slate-400">Upload Supplier Bill (PDF / JPG / PNG, max 2 MB)</label>
+            <label className="flex items-center gap-2 rounded-lg border border-dashed border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-300 cursor-pointer hover:border-emerald-500">
+              <Upload className="h-4 w-4 text-emerald-400" />
+              <span>{billFile ? billFile.name : 'Choose supplier bill file...'}</span>
+              <input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => handleBillSelect(e.target.files?.[0], (f) => setBillFile(f))} />
+            </label>
+            {billError && <p className="text-xs text-rose-400">{billError}</p>}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <span className="text-xs text-slate-400">
+              Total stock units to add:{' '}
+              <strong className="text-emerald-400">
+                {items.reduce((sum, it) => {
+                  const pasted = it.serialsText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+                  return sum + (pasted.length > 0 ? pasted.length : Math.max(1, Number(it.qty || 1)));
+                }, 0)}
+              </strong>
+            </span>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
+              <button disabled={createMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
+                {createMut.isPending ? 'Saving...' : 'Save Purchase'}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
 
       <Modal open={!!payTarget} onClose={() => setPayTarget(null)} title={`Record Supplier Payment · ${payTarget?.purchaseNo || ''}`}>
         <form onSubmit={(e) => { e.preventDefault(); payMut.mutate(); }} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <input required type="number" step="0.01" placeholder="Amount ₹ *" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
-          <input required type="date" value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
-          <select value={payForm.paymentMode} onChange={(e) => setPayForm({ ...payForm, paymentMode: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
-            <option>Bank Transfer</option><option>UPI</option><option>Cash</option><option>Card</option>
-          </select>
-          <input placeholder="Reference / UTR" value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Amount ₹ *</label><input required type="number" step="0.01" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Payment Date *</label><input required type="date" value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Mode</label><select value={payForm.paymentMode} onChange={(e) => setPayForm({ ...payForm, paymentMode: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option>Bank Transfer</option><option>UPI</option><option>Cash</option><option>Card</option></select></div>
+          <div><label className="block text-xs font-medium text-slate-400 mb-1">Reference / UTR</label><input placeholder="UTR / Ref No." value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div className="md:col-span-2 flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setPayTarget(null)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
             <button disabled={payMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
@@ -118,48 +286,107 @@ export function PurchasesPage() {
         </form>
       </Modal>
 
-      <SectionCard title="Purchase Register" exportData={{ filename: 'purchases.csv', rows: purchasesData?.purchases || [] }}>
-        <SearchBar value={search} onChange={setSearch} placeholder="Search purchase no, supplier, or status..." />
+      <Modal open={!!billTarget} onClose={() => { setBillTarget(null); setBillError(''); }} title={`Supplier Bill · ${billTarget?.purchaseNo || ''}`}>
+        {billTarget && (() => {
+          const meta = parseNotes(billTarget.notes);
+          const hasBill = !!meta.billDataUrl;
+          const isPdf = hasBill && String(meta.billDataUrl).startsWith('data:application/pdf');
+          return (
+            <div className="space-y-4">
+              {hasBill ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs text-slate-300">
+                    <span>{meta.billFileName || 'Supplier Bill'}</span>
+                    <a href={meta.billDataUrl} download={meta.billFileName || 'supplier_bill'} className="inline-flex items-center gap-1 text-emerald-400 hover:underline">
+                      <Download className="h-3.5 w-3.5" /> Download
+                    </a>
+                  </div>
+                  {isPdf ? (
+                    <iframe src={meta.billDataUrl} title="Supplier Bill" className="w-full h-96 rounded-lg border border-slate-700 bg-white" />
+                  ) : (
+                    <img src={meta.billDataUrl} alt="Supplier Bill" className="max-h-96 w-full object-contain rounded-lg border border-slate-700 bg-slate-950" />
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-slate-400">No bill uploaded for this purchase yet.</p>
+              )}
+
+              <div className="pt-2 border-t border-slate-800 space-y-2">
+                <label className="flex items-center gap-2 rounded-lg border border-dashed border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-300 cursor-pointer hover:border-emerald-500">
+                  <Upload className="h-4 w-4 text-emerald-400" />
+                  <span>{uploadBillMut.isPending ? 'Uploading...' : hasBill ? 'Replace supplier bill (max 2 MB)...' : 'Upload supplier bill (PDF / JPG / PNG, max 2 MB)...'}</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    onChange={(e) => handleBillSelect(e.target.files?.[0], (f) => uploadBillMut.mutate({ id: billTarget.id, ...f }))}
+                  />
+                </label>
+                {billError && <p className="text-xs text-rose-400">{billError}</p>}
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      <SectionCard title="Purchase Register" exportData={{ filename: 'purchases.csv', rows: (purchasesData?.purchases || []).map((p: any) => ({ purchaseNo: p.purchaseNo, supplierInvoice: p.supplierInvoice || '', purchaseDate: String(p.purchaseDate).slice(0, 10), supplier: p.supplier?.name || '', itemsCount: p.items?.length || 0, total: p.total, paidAmount: p.paidAmount, paymentStatus: p.paymentStatus })) }}>
+        <SearchBar value={search} onChange={setSearch} placeholder="Search purchase no, supplier bill no, supplier, or status..." />
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
-              <tr><th className="py-3">Purchase No</th><th className="py-3">Date</th><th className="py-3">Supplier</th><th className="py-3">Total</th><th className="py-3">Paid</th><th className="py-3">Status</th><th className="py-3">Action</th></tr>
+              <tr><th>Purchase No</th><th>Supplier Bill No</th><th>Date</th><th>Supplier</th><th>Qty</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {(purchasesData?.purchases || [])
                 .filter((p: any) => {
                   const q = search.trim().toLowerCase();
                   if (!q) return true;
-                  return String(p.purchaseNo || '').toLowerCase().includes(q) || String(p.supplier?.name || '').toLowerCase().includes(q) || String(p.paymentStatus || '').toLowerCase().includes(q);
+                  return (
+                    String(p.purchaseNo || '').toLowerCase().includes(q) ||
+                    String(p.supplierInvoice || '').toLowerCase().includes(q) ||
+                    String(p.supplier?.name || '').toLowerCase().includes(q) ||
+                    String(p.paymentStatus || '').toLowerCase().includes(q)
+                  );
                 })
                 .map((p: any) => {
-                const balance = Math.max(0, Number(p.total) - Number(p.paidAmount));
-                return (
-                  <tr key={p.id} className="hover:bg-slate-800/30 transition">
-                    <td className="py-3 font-medium text-emerald-400">{p.purchaseNo}</td>
-                    <td className="py-3 text-slate-300">{String(p.purchaseDate).slice(0, 10)}</td>
-                    <td className="py-3 text-white">{p.supplier?.name || '—'}</td>
-                    <td className="py-3 font-semibold text-white">₹{Number(p.total).toFixed(2)}</td>
-                    <td className="py-3 text-slate-300">₹{Number(p.paidAmount).toFixed(2)}</td>
-                    <td className="py-3"><StatusBadge status={p.paymentStatus} /></td>
-                    <td className="py-3">
-                      {p.paymentStatus !== 'PAID' && (
+                  const balance = Math.max(0, Number(p.total) - Number(p.paidAmount));
+                  const meta = parseNotes(p.notes);
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-800/30 transition">
+                      <td className="font-medium text-emerald-400">{p.purchaseNo}</td>
+                      <td className="font-mono text-xs text-slate-200">{p.supplierInvoice || '—'}</td>
+                      <td className="text-slate-300">{String(p.purchaseDate).slice(0, 10)}</td>
+                      <td className="text-white">{p.supplier?.name || '—'}</td>
+                      <td className="text-slate-300">{p.items?.length || 0}</td>
+                      <td className="font-semibold text-white">₹{Number(p.total).toFixed(2)}</td>
+                      <td className="text-slate-300">₹{Number(p.paidAmount).toFixed(2)}</td>
+                      <td><StatusBadge status={p.paymentStatus} /></td>
+                      <td className="flex gap-2">
                         <button
-                          onClick={() => {
-                            setPayTarget(p);
-                            setPayForm({ amount: balance.toFixed(2), paymentDate: new Date().toISOString().slice(0, 10), paymentMode: 'Bank Transfer', reference: '' });
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:bg-emerald-500/20 transition"
+                          onClick={() => { setBillError(''); setBillTarget(p); }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                            meta.billDataUrl ? 'border-sky-500/30 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20' : 'border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+                          }`}
                         >
-                          <IndianRupee className="h-3 w-3" /> Record Payment
+                          <FileText className="h-3 w-3" /> {meta.billDataUrl ? 'View Bill' : 'Upload Bill'}
                         </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+                        {p.paymentStatus !== 'PAID' && (
+                          <button
+                            onClick={() => {
+                              setPayTarget(p);
+                              setPayForm({ amount: balance.toFixed(2), paymentDate: new Date().toISOString().slice(0, 10), paymentMode: 'Bank Transfer', reference: '' });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:bg-emerald-500/20 transition"
+                          >
+                            <IndianRupee className="h-3 w-3" /> Record Payment
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               {(purchasesData?.purchases || []).length === 0 && (
-                <tr><td colSpan={7} className="py-8 text-center text-slate-500">No purchases recorded.</td></tr>
+                <tr><td colSpan={9} className="py-8 text-center text-slate-500">No purchases recorded.</td></tr>
               )}
             </tbody>
           </table>
