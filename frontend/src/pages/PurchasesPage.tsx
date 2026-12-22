@@ -327,28 +327,42 @@ export function PurchasesPage() {
         })()}
       </Modal>
 
-      <SectionCard title="Purchase Register" exportData={{ filename: 'purchases.csv', rows: (purchasesData?.purchases || []).map((p: any) => ({ purchaseNo: p.purchaseNo, supplierInvoice: p.supplierInvoice || '', purchaseDate: String(p.purchaseDate).slice(0, 10), supplier: p.supplier?.name || '', itemsCount: p.items?.length || 0, total: p.total, paidAmount: p.paidAmount, paymentStatus: p.paymentStatus })) }}>
-        <SearchBar value={search} onChange={setSearch} placeholder="Search purchase no, supplier bill no, supplier, or status..." />
+      <SectionCard title="Purchase Register" exportData={{ filename: 'purchases.csv', rows: (purchasesData?.purchases || []).map((p: any) => ({ purchaseNo: p.purchaseNo, supplierInvoice: p.supplierInvoice || '', purchaseDate: String(p.purchaseDate).slice(0, 10), supplier: p.supplier?.name || '', itemsCount: p.items?.length || 0, serialNos: (p.items || []).map((it: any) => it.serialNo).filter(Boolean).join('; '), total: p.total, paidAmount: p.paidAmount, paymentStatus: p.paymentStatus })) }}>
+        <SearchBar value={search} onChange={setSearch} placeholder="Search purchase no, bill no, supplier, chassis/motor/sr.no..." />
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
-              <tr><th>Purchase No</th><th>Supplier Bill No</th><th>Date</th><th>Supplier</th><th>Qty</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Purchase No</th><th>Supplier Bill No</th><th>Date</th><th>Supplier</th><th>Qty</th><th>Serial / Chassis No</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {(purchasesData?.purchases || [])
                 .filter((p: any) => {
                   const q = search.trim().toLowerCase();
                   if (!q) return true;
-                  return (
+                  const matchHeader =
                     String(p.purchaseNo || '').toLowerCase().includes(q) ||
                     String(p.supplierInvoice || '').toLowerCase().includes(q) ||
                     String(p.supplier?.name || '').toLowerCase().includes(q) ||
-                    String(p.paymentStatus || '').toLowerCase().includes(q)
-                  );
+                    String(p.paymentStatus || '').toLowerCase().includes(q);
+                  if (matchHeader) return true;
+                  return (p.items || []).some((it: any) => {
+                    const pMeta = parseNotes(it.product?.notes);
+                    return (
+                      String(it.serialNo || '').toLowerCase().includes(q) ||
+                      String(it.model || '').toLowerCase().includes(q) ||
+                      String(it.product?.serialNo || '').toLowerCase().includes(q) ||
+                      String(pMeta.motorNo || '').toLowerCase().includes(q) ||
+                      String(pMeta.batteryNo || '').toLowerCase().includes(q) ||
+                      String(pMeta.controllerNo || '').toLowerCase().includes(q) ||
+                      String(pMeta.chargerNo || '').toLowerCase().includes(q)
+                    );
+                  });
                 })
                 .map((p: any) => {
                   const balance = Math.max(0, Number(p.total) - Number(p.paidAmount));
                   const meta = parseNotes(p.notes);
+                  const serialList: string[] = (p.items || []).map((it: any) => it.serialNo).filter(Boolean);
+                  const serialDisplay = serialList.length === 0 ? '—' : serialList.length === 1 ? serialList[0] : `${serialList[0]} (+${serialList.length - 1} more)`;
                   return (
                     <tr key={p.id} className="hover:bg-slate-800/30 transition">
                       <td className="font-medium text-emerald-400">{p.purchaseNo}</td>
@@ -356,6 +370,7 @@ export function PurchasesPage() {
                       <td className="text-slate-300">{String(p.purchaseDate).slice(0, 10)}</td>
                       <td className="text-white">{p.supplier?.name || '—'}</td>
                       <td className="text-slate-300">{p.items?.length || 0}</td>
+                      <td className="font-mono text-xs text-slate-300" title={serialList.join(', ')}>{serialDisplay}</td>
                       <td className="font-semibold text-white">₹{Number(p.total).toFixed(2)}</td>
                       <td className="text-slate-300">₹{Number(p.paidAmount).toFixed(2)}</td>
                       <td><StatusBadge status={p.paymentStatus} /></td>
@@ -384,7 +399,7 @@ export function PurchasesPage() {
                   );
                 })}
               {(purchasesData?.purchases || []).length === 0 && (
-                <tr><td colSpan={9} className="py-8 text-center text-slate-500">No purchases recorded.</td></tr>
+                <tr><td colSpan={10} className="py-8 text-center text-slate-500">No purchases recorded.</td></tr>
               )}
             </tbody>
           </table>

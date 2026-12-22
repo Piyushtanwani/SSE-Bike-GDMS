@@ -44,6 +44,27 @@ router.post('/', async (req, res) => {
   res.status(201).json({ expense });
 });
 
+router.patch('/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const parsed = expenseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid expense data' });
+    return;
+  }
+  const expense = await prisma.expense.update({
+    where: { id },
+    data: {
+      expenseDate: new Date(parsed.data.expenseDate),
+      category: parsed.data.category,
+      description: parsed.data.description || null,
+      amount: parsed.data.amount,
+      paymentMode: parsed.data.paymentMode,
+    },
+  });
+  await logAudit(req.user?.username, 'UPDATE_EXPENSE', `ID ${id}: ${expense.category} ₹${expense.amount}`);
+  res.json({ expense });
+});
+
 router.patch('/:id/archive', async (req, res) => {
   const id = Number(req.params.id);
   const expense = await prisma.expense.update({ where: { id }, data: { archived: true } });

@@ -45,7 +45,15 @@ const paymentSchema = z.object({
 
 router.get('/', async (_req, res) => {
   const purchases = await prisma.purchase.findMany({
-    include: { supplier: { select: { id: true, name: true } }, items: true, payments: true },
+    include: {
+      supplier: { select: { id: true, name: true } },
+      items: {
+        include: {
+          product: { select: { serialNo: true, notes: true } },
+        },
+      },
+      payments: true,
+    },
     orderBy: { id: 'desc' },
   });
   res.json({ purchases });
