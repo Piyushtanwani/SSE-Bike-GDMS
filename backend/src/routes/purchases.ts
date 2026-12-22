@@ -144,6 +144,135 @@ router.post('/', async (req, res) => {
   }
 });
 
+const updatePurchaseItemSchema = z.object({
+  id: z.coerce.number().int().positive(),
+  model: z.string().trim().min(1),
+  serialNo: z.string().trim().optional().nullable(),
+  qty: z.coerce.number().int().min(1).default(1),
+  unitCost: z.coerce.number().min(0),
+});
+
+const updatePurchaseSchema = z.object({
+  purchaseNo: z.string().trim().min(1).optional(),
+  supplierId: z.coerce.number().int().optional().nullable(),
+  supplierInvoice: z.string().trim().optional().nullable(),
+  purchaseDate: z.string().min(1).optional(),
+  taxRate: z.coerce.number().min(0).max(100).optional(),
+  items: z.array(updatePurchaseItemSchema).min(1).optional(),
+});
+
+router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) => {
+  const id = Number(req.params.id);
+  const parsed = updatePurchaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid purchase update data', details: parsed.error.flatten() });
+    return;
+  }
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const existing = await tx.purchase.findUnique({
+        where: { id },
+        include: { items: true },
+      });
+      if (!existing) throw new Error('NOT_FOUND');
+
+      const nextSupplierId = parsed.data.supplierId !== undefined ? parsed.data.supplierId : existing.supplierId;
+      const nextPurchaseDate = parsed.data.purchaseDate ? new Date(parsed.data.purchaseDate) : existing.purchaseDate;
+      const nextTaxRate = new Decimal(parsed.data.taxRate !== undefined ? parsed.data.taxRate : existing.taxRate.toString());
+
+      if (parsed.data.items) {
+        const existingMap = new Map(existing.items.map((it) => [it.id, it]));
+        for (const item of parsed.data.items) {
+          const prev = existingMap.get(item.id);
+          if (!prev) throw new Error('ITEM_NOT_FOUND');
+
+          await tx.purchaseItem.update({
+            where: { id: item.id },
+            data: {
+              model: item.model,
+              serialNo: item.serialNo || null,
+              qty: item.qty,
+              unitCost: item.unitCost,
+            },
+          });
+
+          if (prev.productId) {
+            await tx.product.update({
+              where: { id: prev.productId },
+              data: {
+                model: item.model,
+                ...(item.serialNo ? { serialNo: item.serialNo } : {}),
+                purchasePrice: item.unitCost,
+                supplierId: nextSupplierId,
+                purchaseDate: nextPurchaseDate,
+              },
+            });
+          }
+        }
+      } else if (parsed.data.supplierId !== undefined || parsed.data.purchaseDate !== undefined) {
+        const productIds = existing.items.map((it) => it.productId).filter((pid): pid is number => pid !== null);
+        if (productIds.length > 0) {
+          await tx.product.updateMany({
+            where: { id: { in: productIds } },
+            data: { supplierId: nextSupplierId, purchaseDate: nextPurchaseDate },
+          });
+        }
+      }
+
+      const freshItems = await tx.purchaseItem.findMany({ where: { purchaseId: id } });
+      let subtotal = new Decimal(0);
+      for (const it of freshItems) {
+        subtotal = subtotal.plus(new Decimal(it.unitCost.toString()).mul(it.qty));
+      }
+      subtotal = subtotal.toDecimalPlaces(2);
+      const taxAmount = subtotal.mul(nextTaxRate).div(100).toDecimalPlaces(2);
+      const total = subtotal.plus(taxAmount).toDecimalPlaces(2);
+      const paid = new Decimal(existing.paidAmount.toString());
+
+      if (paid.gt(total.plus(0.01))) {
+        throw new Error('PAID_EXCEEDS_TOTAL');
+      }
+
+      const paymentStatus =
+        paid.plus(0.01).gte(total) && total.gt(0)
+          ? PaymentStatus.PAID
+          : paid.gt(0)
+            ? PaymentStatus.PART_PAID
+            : PaymentStatus.UNPAID;
+
+      return tx.purchase.update({
+        where: { id },
+        data: {
+          purchaseNo: parsed.data.purchaseNo ?? existing.purchaseNo,
+          supplierId: nextSupplierId,
+          supplierInvoice: parsed.data.supplierInvoice !== undefined ? parsed.data.supplierInvoice || null : existing.supplierInvoice,
+          purchaseDate: nextPurchaseDate,
+          subtotal: subtotal.toNumber(),
+          taxRate: nextTaxRate.toNumber(),
+          taxAmount: taxAmount.toNumber(),
+          total: total.toNumber(),
+          paymentStatus,
+        },
+        include: {
+          supplier: { select: { id: true, name: true } },
+          items: { include: { product: { select: { serialNo: true, notes: true } } } },
+          payments: true,
+        },
+      });
+    }, { timeout: 60000, maxWait: 10000 });
+
+    await logAudit(req.user?.username, 'UPDATE_PURCHASE', updated.purchaseNo);
+    res.json({ purchase: updated });
+  } catch (err: any) {
+    if (err.message === 'NOT_FOUND') res.status(404).json({ error: 'Purchase not found' });
+    else if (err.message === 'ITEM_NOT_FOUND') res.status(400).json({ error: 'Invalid purchase item' });
+    else if (err.message === 'PAID_EXCEEDS_TOTAL') res.status(400).json({ error: 'New total cannot be less than already paid amount' });
+    else if (err.code === 'P2002') res.status(400).json({ error: 'Duplicate purchase number or serial number' });
+    else res.status(400).json({ error: 'Failed to update purchase' });
+  }
+});
+
 router.post('/:id/payments', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) => {
   const id = Number(req.params.id);
   const parsed = paymentSchema.safeParse(req.body);

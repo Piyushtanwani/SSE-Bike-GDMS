@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ShoppingCart, Plus, IndianRupee, Upload, FileText, Download } from 'lucide-react';
+import { ShoppingCart, Plus, IndianRupee, Upload, FileText, Download, Pencil } from 'lucide-react';
 import { api } from '../lib/api';
 import { PageHeader, SectionCard, StatusBadge, Modal, SearchBar } from '../components/ui/Frames';
 
@@ -43,6 +43,15 @@ export function PurchasesPage() {
   const [search, setSearch] = useState('');
   const [payTarget, setPayTarget] = useState<any>(null);
   const [billTarget, setBillTarget] = useState<any>(null);
+  const [editTarget, setEditTarget] = useState<any>(null);
+  const [editForm, setEditForm] = useState<{
+    purchaseNo: string;
+    supplierId: string;
+    supplierInvoice: string;
+    purchaseDate: string;
+    taxRate: string;
+    items: Array<{ id: number; model: string; serialNo: string; qty: string; unitCost: string }>;
+  }>({ purchaseNo: '', supplierId: '', supplierInvoice: '', purchaseDate: '', taxRate: '0', items: [] });
   const [payForm, setPayForm] = useState({ amount: '', paymentDate: new Date().toISOString().slice(0, 10), paymentMode: 'Bank Transfer', reference: '' });
   const [supplierId, setSupplierId] = useState('');
   const [supplierInvoice, setSupplierInvoice] = useState('');
@@ -148,6 +157,48 @@ export function PurchasesPage() {
     },
   });
 
+  const updateMut = useMutation({
+    mutationFn: () =>
+      api.patch(`/purchases/${editTarget.id}`, {
+        purchaseNo: editForm.purchaseNo.trim(),
+        supplierId: editForm.supplierId ? Number(editForm.supplierId) : null,
+        supplierInvoice: editForm.supplierInvoice.trim() || null,
+        purchaseDate: editForm.purchaseDate,
+        taxRate: Number(editForm.taxRate || 0),
+        items: editForm.items.map((it) => ({
+          id: it.id,
+          model: it.model.trim(),
+          serialNo: it.serialNo.trim() || null,
+          qty: Math.max(1, Number(it.qty || 1)),
+          unitCost: Number(it.unitCost || 0),
+        })),
+      }),
+    onSuccess: () => {
+      setEditTarget(null);
+      qc.invalidateQueries({ queryKey: ['purchases'] });
+      qc.invalidateQueries({ queryKey: ['products'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+
+  const openEdit = (p: any) => {
+    setEditTarget(p);
+    setEditForm({
+      purchaseNo: p.purchaseNo || '',
+      supplierId: p.supplierId ? String(p.supplierId) : p.supplier?.id ? String(p.supplier.id) : '',
+      supplierInvoice: p.supplierInvoice || '',
+      purchaseDate: String(p.purchaseDate).slice(0, 10),
+      taxRate: String(Number(p.taxRate || 0)),
+      items: (p.items || []).map((it: any) => ({
+        id: it.id,
+        model: it.model || '',
+        serialNo: it.serialNo || '',
+        qty: String(it.qty || 1),
+        unitCost: String(Number(it.unitCost || 0)),
+      })),
+    });
+  };
+
   const updateItem = (idx: number, patch: Partial<typeof emptyItem>) => {
     const next = [...items];
     next[idx] = { ...next[idx], ...patch };
@@ -190,7 +241,7 @@ export function PurchasesPage() {
             <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier</label><select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="">Select Supplier</option>{(suppliersData?.suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
             <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier Invoice No *</label><input required placeholder="e.g. GV-INV-882" value={supplierInvoice} onChange={(e) => setSupplierInvoice(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
             <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Date *</label><input type="date" required value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-            <div><label className="block text-xs font-medium text-slate-400 mb-1">Tax %</label><input type="number" placeholder="5" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Tax %</label><input type="number" step="0.01" min="0" max="100" placeholder="5" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
           </div>
 
           <div className="space-y-3 pt-2 border-t border-slate-800/80">
@@ -220,8 +271,8 @@ export function PurchasesPage() {
                     )}
                     <div><label className="block text-xs font-medium text-slate-400 mb-1">Colour</label><input placeholder="e.g. Matte Black" value={item.color} onChange={(e) => updateItem(idx, { color: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
                     <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={item.warrantyMonths} onChange={(e) => updateItem(idx, { warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" placeholder="0" value={item.unitCost} onChange={(e) => updateItem(idx, { unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" placeholder="0" value={item.sellingPrice} onChange={(e) => updateItem(idx, { sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" step="0.01" min="0" placeholder="0" value={item.unitCost} onChange={(e) => updateItem(idx, { unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" step="0.01" min="0" placeholder="0" value={item.sellingPrice} onChange={(e) => updateItem(idx, { sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
                     {item.category === 'E-Bike' && !isBulk && (
                       <>
                         <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => updateItem(idx, { motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
@@ -249,6 +300,55 @@ export function PurchasesPage() {
             {billError && <p className="text-xs text-rose-400">{billError}</p>}
           </div>
 
+          <div className="pt-2 border-t border-slate-800/80">
+            {(() => {
+              const lineSummaries = items.map((it, idx) => {
+                const pasted = it.serialsText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+                const count = pasted.length > 0 ? pasted.length : Math.max(1, Number(it.qty || 1));
+                const unitCost = Number(it.unitCost || 0);
+                const lineTotal = Math.round(count * unitCost * 100) / 100;
+                return { idx, label: it.model || `Item ${idx + 1}`, count, unitCost, lineTotal };
+              });
+              const totalUnits = lineSummaries.reduce((sum, l) => sum + l.count, 0);
+              const subtotal = Math.round(lineSummaries.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+              const taxPct = Number(taxRate || 0);
+              const taxAmt = Math.round((subtotal * taxPct) / 100 * 100) / 100;
+              const grandTotal = Math.round((subtotal + taxAmt) * 100) / 100;
+              const perUnitInclTax = totalUnits > 0 ? grandTotal / totalUnits : 0;
+              return (
+                <div className="rounded-xl border border-emerald-500/20 bg-slate-950/70 p-3.5 text-xs space-y-2">
+                  <div className="font-semibold text-emerald-400">Live Calculation Breakdown</div>
+                  <div className="space-y-1 border-b border-slate-800 pb-2">
+                    {lineSummaries.map((l) => (
+                      <div key={l.idx} className="flex justify-between text-slate-300">
+                        <span>{l.label} ({l.count} × ₹{l.unitCost.toFixed(2)})</span>
+                        <span className="font-mono">₹{l.lineTotal.toFixed(2)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-slate-300">
+                      <span>Subtotal ({totalUnits} {totalUnits === 1 ? 'unit' : 'units'})</span>
+                      <span className="font-mono">₹{subtotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-300">
+                      <span>Tax ({taxPct}% of ₹{subtotal.toFixed(2)})</span>
+                      <span className="font-mono">₹{taxAmt.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-sm font-bold text-white border-t border-slate-800 pt-1.5">
+                      <span>Grand Total (Subtotal + Tax)</span>
+                      <span className="font-mono text-emerald-400">₹{grandTotal.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-400">
+                      <span>Effective Cost per Unit (incl. tax)</span>
+                      <span className="font-mono">₹{perUnitInclTax.toFixed(2)} / unit</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <span className="text-xs text-slate-400">
               Total stock units to add:{' '}
@@ -265,6 +365,83 @@ export function PurchasesPage() {
                 {createMut.isPending ? 'Saving...' : 'Save Purchase'}
               </button>
             </div>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!editTarget} onClose={() => setEditTarget(null)} title={`Edit Purchase · ${editTarget?.purchaseNo || ''}`}>
+        {updateMut.isError && (
+          <div className="mb-3 rounded-lg bg-red-950/60 border border-red-800 p-3 text-sm text-red-300">
+            {(updateMut.error as any)?.response?.data?.error || 'Failed to update purchase'}
+          </div>
+        )}
+        <form onSubmit={(e) => { e.preventDefault(); updateMut.mutate(); }} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase No *</label><input required value={editForm.purchaseNo} onChange={(e) => setEditForm({ ...editForm, purchaseNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier</label><select value={editForm.supplierId} onChange={(e) => setEditForm({ ...editForm, supplierId: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"><option value="">Select Supplier</option>{(suppliersData?.suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Supplier Bill No</label><input value={editForm.supplierInvoice} onChange={(e) => setEditForm({ ...editForm, supplierInvoice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Date *</label><input type="date" required value={editForm.purchaseDate} onChange={(e) => setEditForm({ ...editForm, purchaseDate: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+            <div><label className="block text-xs font-medium text-slate-400 mb-1">Tax %</label><input type="number" step="0.01" min="0" max="100" value={editForm.taxRate} onChange={(e) => setEditForm({ ...editForm, taxRate: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-slate-800/80">
+            <div className="text-xs font-semibold text-slate-300">Line Items</div>
+            {editForm.items.map((it, idx) => (
+              <div key={it.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="md:col-span-4"><label className="block text-[11px] text-slate-400 mb-1">Model *</label><input required value={it.model} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], model: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                <div className="md:col-span-3"><label className="block text-[11px] text-slate-400 mb-1">Serial / Chassis No</label><input value={it.serialNo} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], serialNo: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono" /></div>
+                <div className="md:col-span-2"><label className="block text-[11px] text-slate-400 mb-1">Qty *</label><input required type="number" min="1" value={it.qty} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], qty: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                <div className="md:col-span-3"><label className="block text-[11px] text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" step="0.01" min="0" value={it.unitCost} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], unitCost: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+              </div>
+            ))}
+          </div>
+
+          {(() => {
+            const lineSummaries = editForm.items.map((it) => {
+              const qty = Math.max(1, Number(it.qty || 1));
+              const unitCost = Number(it.unitCost || 0);
+              const lineTotal = Math.round(qty * unitCost * 100) / 100;
+              return { id: it.id, label: it.model || 'Item', qty, unitCost, lineTotal };
+            });
+            const subtotal = Math.round(lineSummaries.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+            const taxPct = Number(editForm.taxRate || 0);
+            const taxAmt = Math.round((subtotal * taxPct) / 100 * 100) / 100;
+            const grandTotal = Math.round((subtotal + taxAmt) * 100) / 100;
+            const paid = Number(editTarget?.paidAmount || 0);
+            return (
+              <div className="rounded-xl border border-emerald-500/20 bg-slate-950/70 p-3 text-xs space-y-1.5">
+                <div className="font-semibold text-emerald-400">Updated Calculation Breakdown</div>
+                {lineSummaries.map((l) => (
+                  <div key={l.id} className="flex justify-between text-slate-300">
+                    <span>{l.label} ({l.qty} × ₹{l.unitCost.toFixed(2)})</span>
+                    <span className="font-mono">₹{l.lineTotal.toFixed(2)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between text-slate-300 border-t border-slate-800 pt-1">
+                  <span>Subtotal</span>
+                  <span className="font-mono">₹{subtotal.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Tax ({taxPct}% of ₹{subtotal.toFixed(2)})</span>
+                  <span className="font-mono">₹{taxAmt.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-sm font-bold text-white border-t border-slate-800 pt-1">
+                  <span>Grand Total</span>
+                  <span className="font-mono text-emerald-400">₹{grandTotal.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>Already Paid: ₹{paid.toFixed(2)}</span>
+                  <span>Remaining: ₹{Math.max(0, grandTotal - paid).toFixed(2)}</span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEditTarget(null)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
+            <button disabled={updateMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
+              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -332,7 +509,7 @@ export function PurchasesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
-              <tr><th>Purchase No</th><th>Supplier Bill No</th><th>Date</th><th>Supplier</th><th>Qty</th><th>Serial / Chassis No</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Purchase No</th><th>Supplier Bill No</th><th>Date</th><th>Supplier</th><th>Qty</th><th>Serial / Chassis No</th><th>Subtotal</th><th>Tax</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {(purchasesData?.purchases || [])
@@ -371,10 +548,18 @@ export function PurchasesPage() {
                       <td className="text-white">{p.supplier?.name || '—'}</td>
                       <td className="text-slate-300">{p.items?.length || 0}</td>
                       <td className="font-mono text-xs text-slate-300" title={serialList.join(', ')}>{serialDisplay}</td>
+                      <td className="text-slate-300">₹{Number(p.subtotal || 0).toFixed(2)}</td>
+                      <td className="text-slate-300 text-xs">₹{Number(p.taxAmount || 0).toFixed(2)} <span className="text-slate-500">({Number(p.taxRate || 0)}%)</span></td>
                       <td className="font-semibold text-white">₹{Number(p.total).toFixed(2)}</td>
                       <td className="text-slate-300">₹{Number(p.paidAmount).toFixed(2)}</td>
                       <td><StatusBadge status={p.paymentStatus} /></td>
                       <td className="flex gap-2">
+                        <button
+                          onClick={() => openEdit(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-400 hover:bg-amber-500/20 transition"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
                         <button
                           onClick={() => { setBillError(''); setBillTarget(p); }}
                           className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
@@ -399,7 +584,7 @@ export function PurchasesPage() {
                   );
                 })}
               {(purchasesData?.purchases || []).length === 0 && (
-                <tr><td colSpan={10} className="py-8 text-center text-slate-500">No purchases recorded.</td></tr>
+                <tr><td colSpan={12} className="py-8 text-center text-slate-500">No purchases recorded.</td></tr>
               )}
             </tbody>
           </table>
