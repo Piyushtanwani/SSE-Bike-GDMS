@@ -514,7 +514,7 @@ export function InvoicesPage() {
 
       <SectionCard title="Invoice Register" exportData={{ filename: 'invoices.csv', rows: invData?.invoices || [] }}>
         <div className="flex flex-wrap gap-3 items-start">
-          <SearchBar value={search} onChange={setSearch} placeholder="Search invoice no or customer..." />
+          <SearchBar value={search} onChange={setSearch} placeholder="Search invoice no, customer, or mobile..." />
           <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
             <option value="">All Types</option>
             <option value="GST">GST Only</option>
@@ -524,7 +524,7 @@ export function InvoicesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
-              <tr><th>Invoice No</th><th>Date</th><th>Customer</th><th>Type</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Invoice No</th><th>Date</th><th>Customer</th><th>Mobile</th><th>Type</th><th>Total</th><th>Paid</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {(invData?.invoices || [])
@@ -536,6 +536,7 @@ export function InvoicesPage() {
                   return (
                     String(inv.invoiceNo || '').toLowerCase().includes(q) ||
                     String(inv.customerName || '').toLowerCase().includes(q) ||
+                    String(inv.phone || '').toLowerCase().includes(q) ||
                     String(inv.paymentStatus || '').toLowerCase().includes(q)
                   );
                 })
@@ -544,6 +545,7 @@ export function InvoicesPage() {
                     <td className="font-medium text-emerald-400">{inv.invoiceNo}</td>
                     <td className="text-slate-300">{String(inv.invoiceDate).slice(0, 10)}</td>
                     <td className="text-white">{inv.customerName}</td>
+                    <td className="text-slate-300">{inv.phone || '—'}</td>
                     <td className="text-slate-300">{inv.invoiceType}</td>
                     <td className="font-semibold text-white">₹{Number(inv.total).toFixed(2)}</td>
                     <td className="text-slate-300">₹{Number(inv.paidAmount).toFixed(2)}</td>
@@ -577,7 +579,7 @@ export function InvoicesPage() {
                   </tr>
                 ))}
               {(invData?.invoices || []).length === 0 && (
-                <tr><td colSpan={8} className="py-8 text-center text-slate-500">No invoices yet.</td></tr>
+                <tr><td colSpan={9} className="py-8 text-center text-slate-500">No invoices yet.</td></tr>
               )}
             </tbody>
           </table>
