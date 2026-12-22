@@ -170,34 +170,102 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
   }
 
   try {
+    const existing = await prisma.purchase.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        purchaseNo: true,
+        supplierId: true,
+        supplierInvoice: true,
+        purchaseDate: true,
+        taxRate: true,
+        paidAmount: true,
+        items: {
+          select: {
+            id: true,
+            productId: true,
+            model: true,
+            serialNo: true,
+            qty: true,
+            unitCost: true,
+          },
+        },
+      },
+    });
+    if (!existing) {
+      res.status(404).json({ error: 'Purchase not found' });
+      return;
+    }
+
+    const nextSupplierId = parsed.data.supplierId !== undefined ? parsed.data.supplierId : existing.supplierId;
+    const nextPurchaseDate = parsed.data.purchaseDate ? new Date(parsed.data.purchaseDate) : existing.purchaseDate;
+    const nextTaxRate = new Decimal(parsed.data.taxRate !== undefined ? parsed.data.taxRate : existing.taxRate.toString());
+
+    const existingMap = new Map(existing.items.map((it) => [it.id, it]));
+    const itemsToPersist = parsed.data.items ?? existing.items.map((it) => ({
+      id: it.id,
+      model: it.model,
+      serialNo: it.serialNo,
+      qty: it.qty,
+      unitCost: Number(it.unitCost),
+    }));
+
+    for (const item of itemsToPersist) {
+      if (!existingMap.has(item.id)) {
+        res.status(400).json({ error: 'Invalid purchase item' });
+        return;
+      }
+    }
+
+    let subtotal = new Decimal(0);
+    for (const it of itemsToPersist) {
+      subtotal = subtotal.plus(new Decimal(it.unitCost).mul(it.qty));
+    }
+    subtotal = subtotal.toDecimalPlaces(2);
+    const taxAmount = subtotal.mul(nextTaxRate).div(100).toDecimalPlaces(2);
+    const total = subtotal.plus(taxAmount).toDecimalPlaces(2);
+    const paid = new Decimal(existing.paidAmount.toString());
+
+    if (paid.gt(total.plus(0.01))) {
+      res.status(400).json({ error: 'New total cannot be less than already paid amount' });
+      return;
+    }
+
+    const paymentStatus =
+      paid.plus(0.01).gte(total) && total.gt(0)
+        ? PaymentStatus.PAID
+        : paid.gt(0)
+          ? PaymentStatus.PART_PAID
+          : PaymentStatus.UNPAID;
+
     const updated = await prisma.$transaction(async (tx) => {
-      const existing = await tx.purchase.findUnique({
-        where: { id },
-        include: { items: true },
-      });
-      if (!existing) throw new Error('NOT_FOUND');
-
-      const nextSupplierId = parsed.data.supplierId !== undefined ? parsed.data.supplierId : existing.supplierId;
-      const nextPurchaseDate = parsed.data.purchaseDate ? new Date(parsed.data.purchaseDate) : existing.purchaseDate;
-      const nextTaxRate = new Decimal(parsed.data.taxRate !== undefined ? parsed.data.taxRate : existing.taxRate.toString());
-
       if (parsed.data.items) {
-        const existingMap = new Map(existing.items.map((it) => [it.id, it]));
         for (const item of parsed.data.items) {
-          const prev = existingMap.get(item.id);
-          if (!prev) throw new Error('ITEM_NOT_FOUND');
+          const prev = existingMap.get(item.id)!;
+          const itemChanged =
+            prev.model !== item.model ||
+            (prev.serialNo || null) !== (item.serialNo || null) ||
+            prev.qty !== item.qty ||
+            Number(prev.unitCost) !== Number(item.unitCost);
 
-          await tx.purchaseItem.update({
-            where: { id: item.id },
-            data: {
-              model: item.model,
-              serialNo: item.serialNo || null,
-              qty: item.qty,
-              unitCost: item.unitCost,
-            },
-          });
+          if (itemChanged) {
+            await tx.purchaseItem.update({
+              where: { id: item.id },
+              data: {
+                model: item.model,
+                serialNo: item.serialNo || null,
+                qty: item.qty,
+                unitCost: item.unitCost,
+              },
+            });
+          }
 
-          if (prev.productId) {
+          const productChanged =
+            itemChanged ||
+            existing.supplierId !== nextSupplierId ||
+            existing.purchaseDate.getTime() !== nextPurchaseDate.getTime();
+
+          if (prev.productId && productChanged) {
             await tx.product.update({
               where: { id: prev.productId },
               data: {
@@ -210,7 +278,7 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
             });
           }
         }
-      } else if (parsed.data.supplierId !== undefined || parsed.data.purchaseDate !== undefined) {
+      } else if (existing.supplierId !== nextSupplierId || existing.purchaseDate.getTime() !== nextPurchaseDate.getTime()) {
         const productIds = existing.items.map((it) => it.productId).filter((pid): pid is number => pid !== null);
         if (productIds.length > 0) {
           await tx.product.updateMany({
@@ -219,27 +287,6 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
           });
         }
       }
-
-      const freshItems = await tx.purchaseItem.findMany({ where: { purchaseId: id } });
-      let subtotal = new Decimal(0);
-      for (const it of freshItems) {
-        subtotal = subtotal.plus(new Decimal(it.unitCost.toString()).mul(it.qty));
-      }
-      subtotal = subtotal.toDecimalPlaces(2);
-      const taxAmount = subtotal.mul(nextTaxRate).div(100).toDecimalPlaces(2);
-      const total = subtotal.plus(taxAmount).toDecimalPlaces(2);
-      const paid = new Decimal(existing.paidAmount.toString());
-
-      if (paid.gt(total.plus(0.01))) {
-        throw new Error('PAID_EXCEEDS_TOTAL');
-      }
-
-      const paymentStatus =
-        paid.plus(0.01).gte(total) && total.gt(0)
-          ? PaymentStatus.PAID
-          : paid.gt(0)
-            ? PaymentStatus.PART_PAID
-            : PaymentStatus.UNPAID;
 
       return tx.purchase.update({
         where: { id },
@@ -254,10 +301,18 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
           total: total.toNumber(),
           paymentStatus,
         },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          items: { include: { product: { select: { serialNo: true, notes: true } } } },
-          payments: true,
+        select: {
+          id: true,
+          purchaseNo: true,
+          supplierId: true,
+          supplierInvoice: true,
+          purchaseDate: true,
+          subtotal: true,
+          taxRate: true,
+          taxAmount: true,
+          total: true,
+          paidAmount: true,
+          paymentStatus: true,
         },
       });
     }, { timeout: 60000, maxWait: 10000 });
@@ -265,11 +320,12 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
     await logAudit(req.user?.username, 'UPDATE_PURCHASE', updated.purchaseNo);
     res.json({ purchase: updated });
   } catch (err: any) {
-    if (err.message === 'NOT_FOUND') res.status(404).json({ error: 'Purchase not found' });
-    else if (err.message === 'ITEM_NOT_FOUND') res.status(400).json({ error: 'Invalid purchase item' });
-    else if (err.message === 'PAID_EXCEEDS_TOTAL') res.status(400).json({ error: 'New total cannot be less than already paid amount' });
-    else if (err.code === 'P2002') res.status(400).json({ error: 'Duplicate purchase number or serial number' });
-    else res.status(400).json({ error: 'Failed to update purchase' });
+    console.error('UPDATE_PURCHASE_ERROR:', err?.code, err?.message || err);
+    if (err?.code === 'P2002') {
+      res.status(400).json({ error: 'Duplicate purchase number or serial number' });
+    } else {
+      res.status(500).json({ error: `Failed to update purchase${err?.code ? ` (${err.code})` : ''}: ${err?.message || 'Unknown error'}` });
+    }
   }
 });
 

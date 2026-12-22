@@ -372,7 +372,8 @@ export function PurchasesPage() {
       <Modal open={!!editTarget} onClose={() => setEditTarget(null)} title={`Edit Purchase · ${editTarget?.purchaseNo || ''}`}>
         {updateMut.isError && (
           <div className="mb-3 rounded-lg bg-red-950/60 border border-red-800 p-3 text-sm text-red-300">
-            {(updateMut.error as any)?.response?.data?.error || 'Failed to update purchase'}
+            {(updateMut.error as any)?.response?.data?.error ||
+              `${(updateMut.error as any)?.message || 'Failed to update purchase'}${(updateMut.error as any)?.response?.status ? ` (HTTP ${(updateMut.error as any).response.status})` : ''}`}
           </div>
         )}
         <form onSubmit={(e) => { e.preventDefault(); updateMut.mutate(); }} className="space-y-4">
