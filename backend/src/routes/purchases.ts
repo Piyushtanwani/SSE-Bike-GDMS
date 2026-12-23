@@ -32,6 +32,7 @@ const createPurchaseSchema = z.object({
   supplierInvoice: z.string().trim().optional().nullable(),
   purchaseDate: z.string().min(1),
   taxRate: z.coerce.number().min(0).max(100).default(0),
+  roundOff: z.coerce.number().min(-100).max(100).default(0),
   notes: z.string().max(4000000).optional().nullable(),
   items: z.array(purchaseItemSchema).min(1),
 });
@@ -77,7 +78,18 @@ router.post('/', async (req, res) => {
       }
       const taxRate = new Decimal(parsed.data.taxRate);
       const taxAmount = subtotal.mul(taxRate).div(100).toDecimalPlaces(2);
-      const total = subtotal.plus(taxAmount).toDecimalPlaces(2);
+      const roundOff = new Decimal(parsed.data.roundOff || 0).toDecimalPlaces(2);
+      const total = subtotal.plus(taxAmount).plus(roundOff).toDecimalPlaces(2);
+
+      let notesStr = parsed.data.notes || null;
+      if (!roundOff.isZero()) {
+        let meta: Record<string, any> = {};
+        if (notesStr) {
+          try { meta = JSON.parse(notesStr); } catch { meta = { note: notesStr }; }
+        }
+        meta.roundOff = roundOff.toNumber();
+        notesStr = JSON.stringify(meta);
+      }
 
       const purchase = await tx.purchase.create({
         data: {
@@ -90,7 +102,7 @@ router.post('/', async (req, res) => {
           taxAmount: taxAmount.toNumber(),
           total: total.toNumber(),
           paymentStatus: PaymentStatus.UNPAID,
-          notes: parsed.data.notes || null,
+          notes: notesStr,
           createdBy: req.user?.username,
         },
       });
@@ -164,6 +176,7 @@ const updatePurchaseSchema = z.object({
   supplierInvoice: z.string().trim().optional().nullable(),
   purchaseDate: z.string().min(1).optional(),
   taxRate: z.coerce.number().min(0).max(100).optional(),
+  roundOff: z.coerce.number().min(-100).max(100).optional(),
   items: z.array(updatePurchaseItemSchema).min(1).optional(),
 });
 
@@ -230,8 +243,20 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
     }
     subtotal = subtotal.toDecimalPlaces(2);
     const taxAmount = subtotal.mul(nextTaxRate).div(100).toDecimalPlaces(2);
-    const total = subtotal.plus(taxAmount).toDecimalPlaces(2);
+    const roundOff = new Decimal(parsed.data.roundOff ?? 0).toDecimalPlaces(2);
+    const total = subtotal.plus(taxAmount).plus(roundOff).toDecimalPlaces(2);
     const paid = new Decimal(existing.paidAmount.toString());
+
+    let nextPurchaseNotes: string | undefined;
+    if (parsed.data.roundOff !== undefined) {
+      const nRow = await prisma.purchase.findUnique({ where: { id }, select: { notes: true } });
+      let meta: Record<string, any> = {};
+      if (nRow?.notes) {
+        try { meta = JSON.parse(nRow.notes); } catch { meta = { note: nRow.notes }; }
+      }
+      meta.roundOff = roundOff.toNumber();
+      nextPurchaseNotes = JSON.stringify(meta);
+    }
 
     if (paid.gt(total.plus(0.01))) {
       res.status(400).json({ error: 'New total cannot be less than already paid amount' });
@@ -322,6 +347,7 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
           taxAmount: taxAmount.toNumber(),
           total: total.toNumber(),
           paymentStatus,
+          ...(nextPurchaseNotes !== undefined ? { notes: nextPurchaseNotes } : {}),
         },
         select: {
           id: true,

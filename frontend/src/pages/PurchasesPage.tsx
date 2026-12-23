@@ -9,6 +9,11 @@ function parseNotes(notes?: string | null): Record<string, any> {
   try { return JSON.parse(notes); } catch { return { note: notes }; }
 }
 
+function formatINR(value: number | string | null | undefined): string {
+  const num = Number(value || 0);
+  return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -52,13 +57,15 @@ export function PurchasesPage() {
     supplierInvoice: string;
     purchaseDate: string;
     taxRate: string;
+    autoRoundOff: boolean;
     items: Array<{ id: number; model: string; serialNo: string; qty: string; unitCost: string; category: string; batteryCount: string; batteryNos: string[] }>;
-  }>({ purchaseNo: '', supplierId: '', supplierInvoice: '', purchaseDate: '', taxRate: '0', items: [] });
+  }>({ purchaseNo: '', supplierId: '', supplierInvoice: '', purchaseDate: '', taxRate: '0', autoRoundOff: false, items: [] });
   const [payForm, setPayForm] = useState({ amount: '', paymentDate: new Date().toISOString().slice(0, 10), paymentMode: 'Bank Transfer', reference: '' });
   const [supplierId, setSupplierId] = useState('');
   const [supplierInvoice, setSupplierInvoice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
   const [taxRate, setTaxRate] = useState('5');
+  const [autoRoundOff, setAutoRoundOff] = useState(true);
   const [billFile, setBillFile] = useState<{ name: string; dataUrl: string } | null>(null);
   const [billError, setBillError] = useState('');
   const [items, setItems] = useState([emptyItem]);
@@ -120,13 +127,19 @@ export function PurchasesPage() {
   const createMut = useMutation({
     mutationFn: () => {
       const expandedItems = expandItems();
-      const notesObj = billFile ? { billFileName: billFile.name, billDataUrl: billFile.dataUrl } : null;
+      const rawSubtotal = Math.round(expandedItems.reduce((s, it) => s + Number(it.unitCost || 0), 0) * 100) / 100;
+      const taxPct = Number(taxRate || 0);
+      const rawTax = Math.round((rawSubtotal * taxPct) / 100 * 100) / 100;
+      const rawTotal = Math.round((rawSubtotal + rawTax) * 100) / 100;
+      const roundOff = autoRoundOff ? Math.round((Math.round(rawTotal) - rawTotal) * 100) / 100 : 0;
+      const notesObj = billFile ? { billFileName: billFile.name, billDataUrl: billFile.dataUrl, roundOff } : { roundOff };
       return api.post('/purchases', {
         supplierId: supplierId ? Number(supplierId) : null,
         supplierInvoice,
         purchaseDate,
-        taxRate: Number(taxRate || 0),
-        notes: notesObj ? JSON.stringify(notesObj) : null,
+        taxRate: taxPct,
+        roundOff,
+        notes: JSON.stringify(notesObj),
         items: expandedItems,
       });
     },
@@ -162,13 +175,19 @@ export function PurchasesPage() {
   });
 
   const updateMut = useMutation({
-    mutationFn: () =>
-      api.patch(`/purchases/${editTarget.id}`, {
+    mutationFn: () => {
+      const rawSubtotal = Math.round(editForm.items.reduce((s, it) => s + Math.max(1, Number(it.qty || 1)) * Number(it.unitCost || 0), 0) * 100) / 100;
+      const taxPct = Number(editForm.taxRate || 0);
+      const rawTax = Math.round((rawSubtotal * taxPct) / 100 * 100) / 100;
+      const rawTotal = Math.round((rawSubtotal + rawTax) * 100) / 100;
+      const roundOff = editForm.autoRoundOff ? Math.round((Math.round(rawTotal) - rawTotal) * 100) / 100 : 0;
+      return api.patch(`/purchases/${editTarget.id}`, {
         purchaseNo: editForm.purchaseNo.trim(),
         supplierId: editForm.supplierId ? Number(editForm.supplierId) : null,
         supplierInvoice: editForm.supplierInvoice.trim() || null,
         purchaseDate: editForm.purchaseDate,
-        taxRate: Number(editForm.taxRate || 0),
+        taxRate: taxPct,
+        roundOff,
         items: editForm.items.map((it) => ({
           id: it.id,
           model: it.model.trim(),
@@ -177,7 +196,8 @@ export function PurchasesPage() {
           unitCost: Number(it.unitCost || 0),
           batteryNos: (it.batteryNos || []).map((b) => b.trim()).filter(Boolean),
         })),
-      }),
+      });
+    },
     onSuccess: () => {
       setEditTarget(null);
       qc.invalidateQueries({ queryKey: ['purchases'] });
@@ -187,6 +207,7 @@ export function PurchasesPage() {
   });
 
   const openEdit = (p: any) => {
+    const meta = parseNotes(p.notes);
     setEditTarget(p);
     setEditForm({
       purchaseNo: p.purchaseNo || '',
@@ -194,6 +215,7 @@ export function PurchasesPage() {
       supplierInvoice: p.supplierInvoice || '',
       purchaseDate: String(p.purchaseDate).slice(0, 10),
       taxRate: String(Number(p.taxRate || 0)),
+      autoRoundOff: Boolean(meta.roundOff && Number(meta.roundOff) !== 0),
       items: (p.items || []).map((it: any) => {
         const pMeta = parseNotes(it.product?.notes);
         const bats: string[] = Array.isArray(pMeta.batteryNos)
@@ -396,35 +418,49 @@ export function PurchasesPage() {
               const subtotal = Math.round(lineSummaries.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
               const taxPct = Number(taxRate || 0);
               const taxAmt = Math.round((subtotal * taxPct) / 100 * 100) / 100;
-              const grandTotal = Math.round((subtotal + taxAmt) * 100) / 100;
+              const rawTotal = Math.round((subtotal + taxAmt) * 100) / 100;
+              const roundOffAmt = autoRoundOff ? Math.round((Math.round(rawTotal) - rawTotal) * 100) / 100 : 0;
+              const grandTotal = Math.round((rawTotal + roundOffAmt) * 100) / 100;
               const perUnitInclTax = totalUnits > 0 ? grandTotal / totalUnits : 0;
               return (
                 <div className="rounded-xl border border-emerald-500/20 bg-slate-950/70 p-3.5 text-xs space-y-2">
-                  <div className="font-semibold text-emerald-400">Live Calculation Breakdown</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-emerald-400">Live Calculation Breakdown</span>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                      <input type="checkbox" checked={autoRoundOff} onChange={(e) => setAutoRoundOff(e.target.checked)} className="accent-emerald-500" />
+                      Round Off to Nearest ₹
+                    </label>
+                  </div>
                   <div className="space-y-1 border-b border-slate-800 pb-2">
                     {lineSummaries.map((l) => (
                       <div key={l.idx} className="flex justify-between text-slate-300">
-                        <span>{l.label} ({l.count} × ₹{l.unitCost.toFixed(2)})</span>
-                        <span className="font-mono">₹{l.lineTotal.toFixed(2)}</span>
+                        <span>{l.label} ({l.count} × {formatINR(l.unitCost)})</span>
+                        <span className="font-mono">{formatINR(l.lineTotal)}</span>
                       </div>
                     ))}
                   </div>
                   <div className="space-y-1">
                     <div className="flex justify-between text-slate-300">
                       <span>Subtotal ({totalUnits} {totalUnits === 1 ? 'unit' : 'units'})</span>
-                      <span className="font-mono">₹{subtotal.toFixed(2)}</span>
+                      <span className="font-mono">{formatINR(subtotal)}</span>
                     </div>
                     <div className="flex justify-between text-slate-300">
-                      <span>Tax ({taxPct}% of ₹{subtotal.toFixed(2)})</span>
-                      <span className="font-mono">₹{taxAmt.toFixed(2)}</span>
+                      <span>Tax ({taxPct}% of {formatINR(subtotal)})</span>
+                      <span className="font-mono">{formatINR(taxAmt)}</span>
                     </div>
+                    {autoRoundOff && (
+                      <div className="flex justify-between text-slate-300">
+                        <span>Round Off (from {formatINR(rawTotal)})</span>
+                        <span className="font-mono">{roundOffAmt >= 0 ? '+' : ''}{formatINR(roundOffAmt)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-sm font-bold text-white border-t border-slate-800 pt-1.5">
-                      <span>Grand Total (Subtotal + Tax)</span>
-                      <span className="font-mono text-emerald-400">₹{grandTotal.toFixed(2)}</span>
+                      <span>Grand Total (Subtotal + Tax{autoRoundOff ? ' + Round Off' : ''})</span>
+                      <span className="font-mono text-emerald-400">{formatINR(grandTotal)}</span>
                     </div>
                     <div className="flex justify-between text-[11px] text-slate-400">
                       <span>Effective Cost per Unit (incl. tax)</span>
-                      <span className="font-mono">₹{perUnitInclTax.toFixed(2)} / unit</span>
+                      <span className="font-mono">{formatINR(perUnitInclTax)} / unit</span>
                     </div>
                   </div>
                 </div>
@@ -539,32 +575,46 @@ export function PurchasesPage() {
             const subtotal = Math.round(lineSummaries.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
             const taxPct = Number(editForm.taxRate || 0);
             const taxAmt = Math.round((subtotal * taxPct) / 100 * 100) / 100;
-            const grandTotal = Math.round((subtotal + taxAmt) * 100) / 100;
+            const rawTotal = Math.round((subtotal + taxAmt) * 100) / 100;
+            const roundOffAmt = editForm.autoRoundOff ? Math.round((Math.round(rawTotal) - rawTotal) * 100) / 100 : 0;
+            const grandTotal = Math.round((rawTotal + roundOffAmt) * 100) / 100;
             const paid = Number(editTarget?.paidAmount || 0);
             return (
               <div className="rounded-xl border border-emerald-500/20 bg-slate-950/70 p-3 text-xs space-y-1.5">
-                <div className="font-semibold text-emerald-400">Updated Calculation Breakdown</div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-emerald-400">Updated Calculation Breakdown</span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                    <input type="checkbox" checked={editForm.autoRoundOff} onChange={(e) => setEditForm({ ...editForm, autoRoundOff: e.target.checked })} className="accent-emerald-500" />
+                    Round Off to Nearest ₹
+                  </label>
+                </div>
                 {lineSummaries.map((l) => (
                   <div key={l.id} className="flex justify-between text-slate-300">
-                    <span>{l.label} ({l.qty} × ₹{l.unitCost.toFixed(2)})</span>
-                    <span className="font-mono">₹{l.lineTotal.toFixed(2)}</span>
+                    <span>{l.label} ({l.qty} × {formatINR(l.unitCost)})</span>
+                    <span className="font-mono">{formatINR(l.lineTotal)}</span>
                   </div>
                 ))}
                 <div className="flex justify-between text-slate-300 border-t border-slate-800 pt-1">
                   <span>Subtotal</span>
-                  <span className="font-mono">₹{subtotal.toFixed(2)}</span>
+                  <span className="font-mono">{formatINR(subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
-                  <span>Tax ({taxPct}% of ₹{subtotal.toFixed(2)})</span>
-                  <span className="font-mono">₹{taxAmt.toFixed(2)}</span>
+                  <span>Tax ({taxPct}% of {formatINR(subtotal)})</span>
+                  <span className="font-mono">{formatINR(taxAmt)}</span>
                 </div>
+                {editForm.autoRoundOff && (
+                  <div className="flex justify-between text-slate-300">
+                    <span>Round Off (from {formatINR(rawTotal)})</span>
+                    <span className="font-mono">{roundOffAmt >= 0 ? '+' : ''}{formatINR(roundOffAmt)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm font-bold text-white border-t border-slate-800 pt-1">
                   <span>Grand Total</span>
-                  <span className="font-mono text-emerald-400">₹{grandTotal.toFixed(2)}</span>
+                  <span className="font-mono text-emerald-400">{formatINR(grandTotal)}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-400">
-                  <span>Already Paid: ₹{paid.toFixed(2)}</span>
-                  <span>Remaining: ₹{Math.max(0, grandTotal - paid).toFixed(2)}</span>
+                  <span>Already Paid: {formatINR(paid)}</span>
+                  <span>Remaining: {formatINR(Math.max(0, grandTotal - paid))}</span>
                 </div>
               </div>
             );
@@ -683,10 +733,17 @@ export function PurchasesPage() {
                       <td className="text-white">{p.supplier?.name || '—'}</td>
                       <td className="text-slate-300">{p.items?.length || 0}</td>
                       <td className="font-mono text-xs text-slate-300" title={serialList.join(', ')}>{serialDisplay}</td>
-                      <td className="text-slate-300">₹{Number(p.subtotal || 0).toFixed(2)}</td>
-                      <td className="text-slate-300 text-xs">₹{Number(p.taxAmount || 0).toFixed(2)} <span className="text-slate-500">({Number(p.taxRate || 0)}%)</span></td>
-                      <td className="font-semibold text-white">₹{Number(p.total).toFixed(2)}</td>
-                      <td className="text-slate-300">₹{Number(p.paidAmount).toFixed(2)}</td>
+                      <td className="text-slate-300 font-mono text-xs">{formatINR(p.subtotal)}</td>
+                      <td className="text-slate-300 font-mono text-xs">{formatINR(p.taxAmount)} <span className="text-slate-500">({Number(p.taxRate || 0)}%)</span></td>
+                      <td className="font-semibold text-white font-mono text-xs">
+                        <div>{formatINR(p.total)}</div>
+                        {Number(meta.roundOff || 0) !== 0 && (
+                          <div className="text-[10px] font-normal text-slate-400">
+                            R/O: {Number(meta.roundOff) >= 0 ? '+' : ''}{formatINR(meta.roundOff)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="text-slate-300 font-mono text-xs">{formatINR(p.paidAmount)}</td>
                       <td><StatusBadge status={p.paymentStatus} /></td>
                       <td className="flex gap-2">
                         <button
