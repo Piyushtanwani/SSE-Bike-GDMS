@@ -25,7 +25,8 @@ export function InventoryPage() {
 
   const emptyForm = {
     model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '',
-    serialNo: '', color: '', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '',
+    serialNo: '', color: '', motorNo: '', batteryNo: '', batteryCount: '1', batteryNos: [''] as string[],
+    controllerNo: '', chargerNo: '',
     purchasePrice: '', sellingPrice: '', warrantyMonths: '24',
   };
   const [form, setForm] = useState(emptyForm);
@@ -33,22 +34,86 @@ export function InventoryPage() {
   const [bulkForm, setBulkForm] = useState({
     model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '',
     color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '',
+    batteryCount: '1', batteryNos: [''] as string[], batteryNo: '', motorNo: '', controllerNo: '', chargerNo: '',
   });
+
+  const resizeBatteryFields = (f: any, setF: (next: any) => void, rawCount: string) => {
+    const parsed = rawCount === '' ? 0 : Math.min(20, Math.max(0, Number(rawCount) || 0));
+    const current = Array.isArray(f.batteryNos) ? [...f.batteryNos] : [];
+    const resized = Array.from({ length: parsed }, (_, i) => current[i] || '');
+    setF({
+      ...f,
+      batteryCount: rawCount === '' ? '' : String(parsed),
+      batteryNos: resized,
+      batteryNo: resized.map((s) => s.trim()).filter(Boolean).join(', '),
+    });
+  };
+
+  const updateBatteryNoField = (f: any, setF: (next: any) => void, bIdx: number, val: string) => {
+    const updated = [...(f.batteryNos || [])];
+    updated[bIdx] = val;
+    setF({
+      ...f,
+      batteryNos: updated,
+      batteryNo: updated.map((s) => s.trim()).filter(Boolean).join(', '),
+    });
+  };
+
+  const renderBatteryInputs = (f: any, setF: (next: any) => void) => (
+    <>
+      <div>
+        <label className="block text-xs font-medium text-slate-400 mb-1">No. of Batteries</label>
+        <input
+          type="number"
+          min={0}
+          max={20}
+          placeholder="e.g. 5 or 6"
+          value={f.batteryCount ?? '1'}
+          onChange={(e) => resizeBatteryFields(f, setF, e.target.value)}
+          className="w-full rounded-lg border border-emerald-500/40 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
+      {(f.batteryNos || []).length > 0 && (
+        <div className="md:col-span-2 rounded-lg border border-emerald-500/20 bg-slate-900/50 p-2.5 space-y-1.5">
+          <div className="text-[11px] font-semibold text-emerald-400">
+            Battery Serial Numbers ({f.batteryNos.length})
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            {f.batteryNos.map((bNo: string, bIdx: number) => (
+              <div key={bIdx}>
+                <label className="block text-[10px] text-slate-400 mb-0.5">Battery {bIdx + 1} Serial No.</label>
+                <input
+                  placeholder={`Enter Battery #${bIdx + 1} ID`}
+                  value={bNo}
+                  onChange={(e) => updateBatteryNoField(f, setF, bIdx, e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   const { data } = useQuery({
     queryKey: ['products', status, q],
     queryFn: async () => (await api.get('/products', { params: { ...(status ? { status } : {}), q } })).data,
   });
 
-  const buildNotes = (f: any) => JSON.stringify({
-    motorNo: f.category === 'E-Bike' ? (f.motorNo || '') : '',
-    batteryNo: f.category === 'E-Bike' ? (f.batteryNo || '') : '',
-    controllerNo: f.category === 'E-Bike' ? (f.controllerNo || '') : '',
-    chargerNo: f.category === 'E-Bike' ? (f.chargerNo || '') : '',
-    batteryType: f.category === 'Batteries' ? f.batteryType : '',
-    spec: (f.category === 'Batteries' || f.category === 'Charger') ? (f.spec || '') : '',
-    otherDescription: f.category === 'Others' ? f.otherDescription : '',
-  });
+  const buildNotes = (f: any) => {
+    const cleanBatteryNos = (f.batteryNos || []).map((s: string) => s.trim()).filter(Boolean);
+    return JSON.stringify({
+      motorNo: f.category === 'E-Bike' ? (f.motorNo || '') : '',
+      batteryNo: f.category === 'E-Bike' ? (cleanBatteryNos.length > 0 ? cleanBatteryNos.join(', ') : (f.batteryNo || '')) : '',
+      batteryNos: f.category === 'E-Bike' ? cleanBatteryNos : [],
+      controllerNo: f.category === 'E-Bike' ? (f.controllerNo || '') : '',
+      chargerNo: f.category === 'E-Bike' ? (f.chargerNo || '') : '',
+      batteryType: f.category === 'Batteries' ? f.batteryType : '',
+      spec: (f.category === 'Batteries' || f.category === 'Charger') ? (f.spec || '') : '',
+      otherDescription: f.category === 'Others' ? f.otherDescription : '',
+    });
+  };
 
   const createMut = useMutation({
     mutationFn: (payload: typeof form) => api.post('/products', { ...payload, notes: buildNotes(payload) }),
@@ -68,10 +133,10 @@ export function InventoryPage() {
         const prefix = (bulkForm.serialPrefix || `SSEV-${Date.now().toString().slice(-4)}`).trim();
         serialNos = Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`);
       }
-      return api.post('/products/bulk', { ...bulkForm, serialNos });
+      return api.post('/products/bulk', { ...bulkForm, serialNos, notes: buildNotes(bulkForm) });
     },
     onSuccess: () => {
-      setBulkForm({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '', color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '' });
+      setBulkForm({ model: '', category: 'E-Bike', batteryType: 'Lithium', otherDescription: '', spec: '', color: '', qty: '5', serialPrefix: '', purchasePrice: '', sellingPrice: '', warrantyMonths: '24', serialsText: '', batteryCount: '1', batteryNos: [''], batteryNo: '', motorNo: '', controllerNo: '', chargerNo: '' });
       setBulkOpen(false);
       qc.invalidateQueries({ queryKey: ['products'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
@@ -167,9 +232,9 @@ export function InventoryPage() {
           {form.category === 'E-Bike' && (
             <>
               <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={form.motorNo} onChange={(e) => setForm({ ...form, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
-              <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={form.batteryNo} onChange={(e) => setForm({ ...form, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
               <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={form.controllerNo} onChange={(e) => setForm({ ...form, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
               <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={form.chargerNo} onChange={(e) => setForm({ ...form, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
+              {renderBatteryInputs(form, setForm)}
             </>
           )}
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Price ₹ *</label><input required type="number" placeholder="0" value={form.purchasePrice} onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" /></div>
@@ -195,6 +260,7 @@ export function InventoryPage() {
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Quantity *</label><input required type="number" min={1} placeholder="5" value={bulkForm.qty} onChange={(e) => setBulkForm({ ...bulkForm, qty: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Serial Prefix (if auto-generating)</label><input placeholder="e.g. SSEV-2026" value={bulkForm.serialPrefix} onChange={(e) => setBulkForm({ ...bulkForm, serialPrefix: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
           <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Exact Serial Numbers (optional, one per line)</label><textarea rows={3} placeholder="Paste serial numbers..." value={bulkForm.serialsText} onChange={(e) => setBulkForm({ ...bulkForm, serialsText: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          {bulkForm.category === 'E-Bike' && renderBatteryInputs(bulkForm, setBulkForm)}
           <div className="md:col-span-2 flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setBulkOpen(false)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
             <button disabled={bulkMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
@@ -212,9 +278,9 @@ export function InventoryPage() {
           {editForm.category === 'E-Bike' && (
             <>
               <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input value={editForm.motorNo} onChange={(e) => setEditForm({ ...editForm, motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-              <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input value={editForm.batteryNo} onChange={(e) => setEditForm({ ...editForm, batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
               <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input value={editForm.controllerNo} onChange={(e) => setEditForm({ ...editForm, controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
               <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input value={editForm.chargerNo} onChange={(e) => setEditForm({ ...editForm, chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+              {renderBatteryInputs(editForm, setEditForm)}
             </>
           )}
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Purchase Price ₹ *</label><input required type="number" value={editForm.purchasePrice} onChange={(e) => setEditForm({ ...editForm, purchasePrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
@@ -233,7 +299,7 @@ export function InventoryPage() {
         <div className="flex flex-wrap gap-3 mb-4">
           <div className="relative">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
-            <input placeholder="Search model or serial..." value={q} onChange={(e) => setQ(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
+            <input placeholder="Search model, chassis, battery/motor sr.no..." value={q} onChange={(e) => setQ(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm focus:border-emerald-500 focus:outline-none" />
           </div>
           <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
             <option value="">All Categories</option>
@@ -286,6 +352,22 @@ export function InventoryPage() {
                               color: p.color || '',
                               motorNo: pMeta.motorNo || '',
                               batteryNo: pMeta.batteryNo || '',
+                              batteryCount: (() => {
+                                const bats = Array.isArray(pMeta.batteryNos)
+                                  ? pMeta.batteryNos.map((b: any) => String(b).trim()).filter(Boolean)
+                                  : pMeta.batteryNo
+                                    ? String(pMeta.batteryNo).split(',').map((b: string) => b.trim()).filter(Boolean)
+                                    : [];
+                                return String(bats.length > 0 ? bats.length : 1);
+                              })(),
+                              batteryNos: (() => {
+                                const bats = Array.isArray(pMeta.batteryNos)
+                                  ? pMeta.batteryNos.map((b: any) => String(b).trim()).filter(Boolean)
+                                  : pMeta.batteryNo
+                                    ? String(pMeta.batteryNo).split(',').map((b: string) => b.trim()).filter(Boolean)
+                                    : [];
+                                return bats.length > 0 ? bats : [''];
+                              })(),
                               controllerNo: pMeta.controllerNo || '',
                               chargerNo: pMeta.chargerNo || '',
                               purchasePrice: String(p.purchasePrice ?? 0),

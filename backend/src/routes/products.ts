@@ -18,7 +18,7 @@ const productSchema = z.object({
   warrantyMonths: z.coerce.number().int().min(0).default(0),
   supplierId: z.coerce.number().int().optional().nullable(),
   purchaseDate: z.string().optional().nullable(),
-  notes: z.string().max(500).optional().nullable(),
+  notes: z.string().max(2000).optional().nullable(),
 });
 
 router.get('/', async (req, res) => {
@@ -32,6 +32,7 @@ router.get('/', async (req, res) => {
             OR: [
               { model: { contains: q, mode: 'insensitive' } },
               { serialNo: { contains: q, mode: 'insensitive' } },
+              { notes: { contains: q, mode: 'insensitive' } },
             ],
           }
         : {}),
@@ -80,6 +81,7 @@ const bulkProductSchema = z.object({
   sellingPrice: z.coerce.number().min(0),
   warrantyMonths: z.coerce.number().int().min(0).default(24),
   serialNos: z.array(z.string().trim().min(1)).min(1),
+  notes: z.string().max(2000).optional().nullable(),
 });
 
 router.post('/bulk', requireRoles(Role.OWNER, Role.MANAGER, Role.STORE_EMPLOYEE), async (req, res) => {
@@ -102,6 +104,7 @@ router.post('/bulk', requireRoles(Role.OWNER, Role.MANAGER, Role.STORE_EMPLOYEE)
             sellingPrice: parsed.data.sellingPrice,
             warrantyMonths: parsed.data.warrantyMonths,
             status: ProductStatus.IN_STOCK,
+            notes: parsed.data.notes || null,
           },
         });
         items.push(p);
@@ -122,7 +125,7 @@ const updateProductSchema = z.object({
   purchasePrice: z.coerce.number().min(0),
   sellingPrice: z.coerce.number().min(0),
   warrantyMonths: z.coerce.number().int().min(0).default(24),
-  notes: z.string().max(500).optional().nullable(),
+  notes: z.string().max(2000).optional().nullable(),
 });
 
 router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) => {

@@ -19,6 +19,7 @@ const purchaseItemSchema = z.object({
   color: z.string().trim().optional().nullable(),
   motorNo: z.string().trim().optional().nullable(),
   batteryNo: z.string().trim().optional().nullable(),
+  batteryNos: z.array(z.string().trim()).optional().nullable(),
   controllerNo: z.string().trim().optional().nullable(),
   chargerNo: z.string().trim().optional().nullable(),
   unitCost: z.coerce.number().min(0),
@@ -108,7 +109,11 @@ router.post('/', async (req, res) => {
           purchaseDate: pDate,
           notes: JSON.stringify({
             motorNo: item.motorNo || '',
-            batteryNo: item.batteryNo || '',
+            batteryNo: (() => {
+              const clean = (item.batteryNos || []).map((b) => b.trim()).filter(Boolean);
+              return clean.length > 0 ? clean.join(', ') : (item.batteryNo || '');
+            })(),
+            batteryNos: (item.batteryNos || []).map((b) => b.trim()).filter(Boolean),
             controllerNo: item.controllerNo || '',
             chargerNo: item.chargerNo || '',
             batteryType: item.batteryType || '',
@@ -150,6 +155,7 @@ const updatePurchaseItemSchema = z.object({
   serialNo: z.string().trim().optional().nullable(),
   qty: z.coerce.number().int().min(1).default(1),
   unitCost: z.coerce.number().min(0),
+  batteryNos: z.array(z.string().trim()).optional().nullable(),
 });
 
 const updatePurchaseSchema = z.object({
@@ -188,6 +194,7 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
             serialNo: true,
             qty: true,
             unitCost: true,
+            product: { select: { notes: true } },
           },
         },
       },
@@ -260,8 +267,22 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
             });
           }
 
+          const hasBatteryUpdate = Array.isArray(item.batteryNos);
+          const cleanBatNos = hasBatteryUpdate ? item.batteryNos!.map((b) => b.trim()).filter(Boolean) : [];
+          let nextProductNotes: string | undefined;
+          if (hasBatteryUpdate && prev.productId) {
+            let pMeta: Record<string, any> = {};
+            if (prev.product?.notes) {
+              try { pMeta = JSON.parse(prev.product.notes); } catch { pMeta = {}; }
+            }
+            pMeta.batteryNos = cleanBatNos;
+            pMeta.batteryNo = cleanBatNos.join(', ');
+            nextProductNotes = JSON.stringify(pMeta);
+          }
+
           const productChanged =
             itemChanged ||
+            hasBatteryUpdate ||
             existing.supplierId !== nextSupplierId ||
             existing.purchaseDate.getTime() !== nextPurchaseDate.getTime();
 
@@ -274,6 +295,7 @@ router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) =>
                 purchasePrice: item.unitCost,
                 supplierId: nextSupplierId,
                 purchaseDate: nextPurchaseDate,
+                ...(nextProductNotes !== undefined ? { notes: nextProductNotes } : {}),
               },
             });
           }

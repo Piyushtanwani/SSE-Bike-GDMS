@@ -27,7 +27,29 @@ export function InvoicesPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<any>(null);
-  const [editForm, setEditForm] = useState({ invoiceNo: '', invoiceDate: '', customerName: '', phone: '', address: '', customerGstin: '', placeOfSupply: '', paymentMode: 'Cash', paymentStatus: 'PAID' });
+  const [editForm, setEditForm] = useState<{
+    invoiceNo: string;
+    invoiceDate: string;
+    customerName: string;
+    phone: string;
+    address: string;
+    customerGstin: string;
+    placeOfSupply: string;
+    paymentMode: string;
+    paymentStatus: string;
+    vehicleDetails: Array<{
+      itemType: string;
+      category: string;
+      productId: number | null;
+      label: string;
+      motorNo: string;
+      controllerNo: string;
+      chargerNo: string;
+      color: string;
+      batteryCount: string;
+      batteryNos: string[];
+    }>;
+  }>({ invoiceNo: '', invoiceDate: '', customerName: '', phone: '', address: '', customerGstin: '', placeOfSupply: '', paymentMode: 'Cash', paymentStatus: 'PAID', vehicleDetails: [] });
   const [viewInv, setViewInv] = useState<any>(null);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
@@ -176,10 +198,43 @@ export function InvoicesPage() {
   });
 
   const updateMut = useMutation({
-    mutationFn: () => api.patch(`/invoices/${editTarget.id}`, editForm),
+    mutationFn: () => {
+      const existingMeta = parseMeta(editTarget?.notes) || {};
+      const nextMeta = {
+        ...existingMeta,
+        paymentMode: editForm.paymentMode,
+        vehicleDetails: editForm.vehicleDetails.map((vd) => {
+          const cleanBats = (vd.batteryNos || []).map((b) => b.trim()).filter(Boolean);
+          return {
+            itemType: vd.itemType,
+            category: vd.category,
+            productId: vd.productId,
+            motorNo: vd.motorNo,
+            batteryNo: cleanBats.join(', '),
+            batteryNos: cleanBats,
+            controllerNo: vd.controllerNo,
+            chargerNo: vd.chargerNo,
+            color: vd.color,
+          };
+        }),
+      };
+      return api.patch(`/invoices/${editTarget.id}`, {
+        invoiceNo: editForm.invoiceNo,
+        invoiceDate: editForm.invoiceDate,
+        customerName: editForm.customerName,
+        phone: editForm.phone,
+        address: editForm.address,
+        customerGstin: editForm.customerGstin,
+        placeOfSupply: editForm.placeOfSupply,
+        paymentMode: editForm.paymentMode,
+        paymentStatus: editForm.paymentStatus,
+        notes: JSON.stringify(nextMeta),
+      });
+    },
     onSuccess: () => {
       setEditTarget(null);
       qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['warranties'] });
     },
   });
 
@@ -420,6 +475,71 @@ export function InvoicesPage() {
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Payment Mode</label><select value={editForm.paymentMode} onChange={(e) => setEditForm({ ...editForm, paymentMode: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank Transfer</option><option>Card</option></select></div>
           <div><label className="block text-xs font-medium text-slate-400 mb-1">Payment Status</label><select value={editForm.paymentStatus} onChange={(e) => setEditForm({ ...editForm, paymentStatus: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"><option value="PAID">PAID</option><option value="PART_PAID">PART PAID</option><option value="UNPAID">UNPAID</option></select></div>
           <div className="md:col-span-2"><label className="block text-xs font-medium text-slate-400 mb-1">Address</label><input value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+          {editForm.vehicleDetails.filter((vd) => vd.category === 'E-Bike').length > 0 && (
+            <div className="md:col-span-2 space-y-3 pt-2 border-t border-slate-800">
+              <div className="text-xs font-semibold text-emerald-400">E-Bike & Battery Serial Numbers</div>
+              {editForm.vehicleDetails.map((vd, idx) => {
+                if (vd.category !== 'E-Bike') return null;
+                return (
+                  <div key={idx} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                    <div className="text-xs font-medium text-slate-200">{vd.label}</div>
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+                      <div><label className="block text-[10px] text-slate-400 mb-0.5">Motor No.</label><input value={vd.motorNo} onChange={(e) => { const next = [...editForm.vehicleDetails]; next[idx] = { ...next[idx], motorNo: e.target.value }; setEditForm({ ...editForm, vehicleDetails: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-0.5">No. of Batteries</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={20}
+                          value={vd.batteryCount}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const parsed = raw === '' ? 0 : Math.min(20, Math.max(0, Number(raw) || 0));
+                            const next = [...editForm.vehicleDetails];
+                            const cur = [...(next[idx].batteryNos || [])];
+                            next[idx] = {
+                              ...next[idx],
+                              batteryCount: raw === '' ? '' : String(parsed),
+                              batteryNos: Array.from({ length: parsed }, (_, i) => cur[i] || ''),
+                            };
+                            setEditForm({ ...editForm, vehicleDetails: next });
+                          }}
+                          className="w-full rounded-lg border border-emerald-500/40 bg-slate-950 px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                      <div><label className="block text-[10px] text-slate-400 mb-0.5">Controller No.</label><input value={vd.controllerNo} onChange={(e) => { const next = [...editForm.vehicleDetails]; next[idx] = { ...next[idx], controllerNo: e.target.value }; setEditForm({ ...editForm, vehicleDetails: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                      <div><label className="block text-[10px] text-slate-400 mb-0.5">Charger No.</label><input value={vd.chargerNo} onChange={(e) => { const next = [...editForm.vehicleDetails]; next[idx] = { ...next[idx], chargerNo: e.target.value }; setEditForm({ ...editForm, vehicleDetails: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                      <div><label className="block text-[10px] text-slate-400 mb-0.5">Colour</label><input value={vd.color} onChange={(e) => { const next = [...editForm.vehicleDetails]; next[idx] = { ...next[idx], color: e.target.value }; setEditForm({ ...editForm, vehicleDetails: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                    </div>
+                    {(vd.batteryNos || []).length > 0 && (
+                      <div className="rounded-lg border border-emerald-500/20 bg-slate-900/50 p-2.5 space-y-1.5">
+                        <div className="text-[10px] font-semibold text-emerald-400">Battery Serial Numbers ({vd.batteryNos.length})</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                          {vd.batteryNos.map((bNo, bIdx) => (
+                            <div key={bIdx}>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">Battery {bIdx + 1} Serial No.</label>
+                              <input
+                                placeholder={`Enter Battery #${bIdx + 1} ID`}
+                                value={bNo}
+                                onChange={(e) => {
+                                  const next = [...editForm.vehicleDetails];
+                                  const updatedBats = [...(next[idx].batteryNos || [])];
+                                  updatedBats[bIdx] = e.target.value;
+                                  next[idx] = { ...next[idx], batteryNos: updatedBats };
+                                  setEditForm({ ...editForm, vehicleDetails: next });
+                                }}
+                                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono focus:border-emerald-500 focus:outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div className="md:col-span-2 flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setEditTarget(null)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Cancel</button>
             <button disabled={updateMut.isPending} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">
@@ -724,6 +844,30 @@ export function InvoicesPage() {
                       {canEdit && (
                         <button
                           onClick={() => {
+                            const meta = parseMeta(inv.notes);
+                            const vDetails = (inv.items || []).map((it: any, idx: number) => {
+                              const vd = meta?.vehicleDetails?.[idx] || {};
+                              const pMeta = parseMeta(it.product?.notes) || {};
+                              const cat = it.product?.category || vd.category || (vd.itemType === 'PART' || !it.productId ? 'PART' : 'E-Bike');
+                              const bats: string[] = Array.isArray(vd.batteryNos) && vd.batteryNos.length > 0
+                                ? vd.batteryNos.map((b: any) => String(b).trim()).filter(Boolean)
+                                : (vd.batteryNo || pMeta.batteryNo || '')
+                                    .split(',')
+                                    .map((b: string) => b.trim())
+                                    .filter(Boolean);
+                              return {
+                                itemType: vd.itemType || (cat === 'PART' ? 'PART' : 'VEHICLE'),
+                                category: cat,
+                                productId: vd.productId ?? it.productId ?? null,
+                                label: `${it.description || 'Item'}${it.serialNo ? ` · ${it.serialNo}` : ''}`,
+                                motorNo: vd.motorNo || pMeta.motorNo || '',
+                                controllerNo: vd.controllerNo || pMeta.controllerNo || '',
+                                chargerNo: vd.chargerNo || pMeta.chargerNo || '',
+                                color: vd.color || it.product?.color || '',
+                                batteryCount: String(bats.length > 0 ? bats.length : 0),
+                                batteryNos: bats,
+                              };
+                            });
                             setEditTarget(inv);
                             setEditForm({
                               invoiceNo: inv.invoiceNo || '',
@@ -735,6 +879,7 @@ export function InvoicesPage() {
                               placeOfSupply: inv.placeOfSupply || 'Gujarat',
                               paymentMode: inv.paymentMode || 'Cash',
                               paymentStatus: inv.paymentStatus || 'PAID',
+                              vehicleDetails: vDetails,
                             });
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"

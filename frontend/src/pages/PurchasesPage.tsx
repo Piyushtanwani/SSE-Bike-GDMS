@@ -30,6 +30,8 @@ const emptyItem = {
   color: '',
   motorNo: '',
   batteryNo: '',
+  batteryCount: '1',
+  batteryNos: [''] as string[],
   controllerNo: '',
   chargerNo: '',
   unitCost: '',
@@ -50,7 +52,7 @@ export function PurchasesPage() {
     supplierInvoice: string;
     purchaseDate: string;
     taxRate: string;
-    items: Array<{ id: number; model: string; serialNo: string; qty: string; unitCost: string }>;
+    items: Array<{ id: number; model: string; serialNo: string; qty: string; unitCost: string; category: string; batteryCount: string; batteryNos: string[] }>;
   }>({ purchaseNo: '', supplierId: '', supplierInvoice: '', purchaseDate: '', taxRate: '0', items: [] });
   const [payForm, setPayForm] = useState({ amount: '', paymentDate: new Date().toISOString().slice(0, 10), paymentMode: 'Bank Transfer', reference: '' });
   const [supplierId, setSupplierId] = useState('');
@@ -93,6 +95,7 @@ export function PurchasesPage() {
 
       for (const sn of serials) {
         if (!sn) continue;
+        const cleanBatteryNos = (it.batteryNos || []).map((b) => b.trim()).filter(Boolean);
         expanded.push({
           model: it.model,
           category: it.category,
@@ -101,7 +104,8 @@ export function PurchasesPage() {
           serialNo: sn,
           color: it.color,
           motorNo: it.category === 'E-Bike' ? it.motorNo : '',
-          batteryNo: it.category === 'E-Bike' ? it.batteryNo : '',
+          batteryNo: it.category === 'E-Bike' ? (cleanBatteryNos.length > 0 ? cleanBatteryNos.join(', ') : it.batteryNo) : '',
+          batteryNos: it.category === 'E-Bike' ? cleanBatteryNos : [],
           controllerNo: it.category === 'E-Bike' ? it.controllerNo : '',
           chargerNo: it.category === 'E-Bike' ? it.chargerNo : '',
           unitCost: Number(it.unitCost),
@@ -171,6 +175,7 @@ export function PurchasesPage() {
           serialNo: it.serialNo.trim() || null,
           qty: Math.max(1, Number(it.qty || 1)),
           unitCost: Number(it.unitCost || 0),
+          batteryNos: (it.batteryNos || []).map((b) => b.trim()).filter(Boolean),
         })),
       }),
     onSuccess: () => {
@@ -189,19 +194,58 @@ export function PurchasesPage() {
       supplierInvoice: p.supplierInvoice || '',
       purchaseDate: String(p.purchaseDate).slice(0, 10),
       taxRate: String(Number(p.taxRate || 0)),
-      items: (p.items || []).map((it: any) => ({
-        id: it.id,
-        model: it.model || '',
-        serialNo: it.serialNo || '',
-        qty: String(it.qty || 1),
-        unitCost: String(Number(it.unitCost || 0)),
-      })),
+      items: (p.items || []).map((it: any) => {
+        const pMeta = parseNotes(it.product?.notes);
+        const bats: string[] = Array.isArray(pMeta.batteryNos)
+          ? pMeta.batteryNos.map((b: any) => String(b).trim()).filter(Boolean)
+          : pMeta.batteryNo
+            ? String(pMeta.batteryNo).split(',').map((b: string) => b.trim()).filter(Boolean)
+            : [];
+        return {
+          id: it.id,
+          model: it.model || '',
+          serialNo: it.serialNo || '',
+          qty: String(it.qty || 1),
+          unitCost: String(Number(it.unitCost || 0)),
+          category: it.product?.category || 'E-Bike',
+          batteryCount: String(bats.length > 0 ? bats.length : 0),
+          batteryNos: bats,
+        };
+      }),
     });
   };
 
   const updateItem = (idx: number, patch: Partial<typeof emptyItem>) => {
     const next = [...items];
     next[idx] = { ...next[idx], ...patch };
+    setItems(next);
+  };
+
+  const setItemBatteryCount = (idx: number, rawCount: string) => {
+    const next = [...items];
+    const it = next[idx];
+    const parsed = rawCount === '' ? 0 : Math.min(20, Math.max(0, Number(rawCount) || 0));
+    const current = Array.isArray(it.batteryNos) ? [...it.batteryNos] : [];
+    const resized = Array.from({ length: parsed }, (_, i) => current[i] || '');
+    next[idx] = {
+      ...it,
+      batteryCount: rawCount === '' ? '' : String(parsed),
+      batteryNos: resized,
+      batteryNo: resized.map((s) => s.trim()).filter(Boolean).join(', '),
+    };
+    setItems(next);
+  };
+
+  const setItemBatteryNo = (idx: number, bIdx: number, val: string) => {
+    const next = [...items];
+    const it = next[idx];
+    const updated = [...(it.batteryNos || [])];
+    updated[bIdx] = val;
+    next[idx] = {
+      ...it,
+      batteryNos: updated,
+      batteryNo: updated.map((s) => s.trim()).filter(Boolean).join(', '),
+    };
     setItems(next);
   };
 
@@ -273,13 +317,52 @@ export function PurchasesPage() {
                     <div><label className="block text-xs font-medium text-slate-400 mb-1">Warranty (months)</label><input type="number" placeholder="24" value={item.warrantyMonths} onChange={(e) => updateItem(idx, { warrantyMonths: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
                     <div><label className="block text-xs font-medium text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" step="0.01" min="0" placeholder="0" value={item.unitCost} onChange={(e) => updateItem(idx, { unitCost: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
                     <div><label className="block text-xs font-medium text-slate-400 mb-1">Selling Price ₹ *</label><input required type="number" step="0.01" min="0" placeholder="0" value={item.sellingPrice} onChange={(e) => updateItem(idx, { sellingPrice: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                    {item.category === 'E-Bike' && !isBulk && (
-                      <>
-                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => updateItem(idx, { motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Battery No.</label><input placeholder="Battery number" value={item.batteryNo} onChange={(e) => updateItem(idx, { batteryNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={item.controllerNo} onChange={(e) => updateItem(idx, { controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                        <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={item.chargerNo} onChange={(e) => updateItem(idx, { chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
-                      </>
+                    {item.category === 'E-Bike' && (
+                      <div className="md:col-span-2 space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {!isBulk && (
+                            <div><label className="block text-xs font-medium text-slate-400 mb-1">Motor No.</label><input placeholder="Motor number" value={item.motorNo} onChange={(e) => updateItem(idx, { motorNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                          )}
+                          <div>
+                            <label className="block text-xs font-medium text-slate-400 mb-1">No. of Batteries</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={20}
+                              placeholder="e.g. 5 or 6"
+                              value={item.batteryCount}
+                              onChange={(e) => setItemBatteryCount(idx, e.target.value)}
+                              className="w-full rounded-lg border border-emerald-500/40 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+                          {!isBulk && (
+                            <>
+                              <div><label className="block text-xs font-medium text-slate-400 mb-1">Controller No.</label><input placeholder="Controller number" value={item.controllerNo} onChange={(e) => updateItem(idx, { controllerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                              <div><label className="block text-xs font-medium text-slate-400 mb-1">Charger No.</label><input placeholder="Charger number" value={item.chargerNo} onChange={(e) => updateItem(idx, { chargerNo: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" /></div>
+                            </>
+                          )}
+                        </div>
+                        {(item.batteryNos || []).length > 0 && (
+                          <div className="rounded-lg border border-emerald-500/20 bg-slate-900/50 p-2.5 space-y-1.5">
+                            <div className="text-[11px] font-semibold text-emerald-400">
+                              Battery Serial Numbers ({item.batteryNos.length}){isBulk ? ' — applied to batch' : ''}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                              {item.batteryNos.map((bNo, bIdx) => (
+                                <div key={bIdx}>
+                                  <label className="block text-[10px] text-slate-400 mb-0.5">Battery {bIdx + 1} Serial No.</label>
+                                  <input
+                                    placeholder={`Enter Battery #${bIdx + 1} ID`}
+                                    value={bNo}
+                                    onChange={(e) => setItemBatteryNo(idx, bIdx, e.target.value)}
+                                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono focus:border-emerald-500 focus:outline-none"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -388,11 +471,60 @@ export function PurchasesPage() {
           <div className="space-y-2 pt-2 border-t border-slate-800/80">
             <div className="text-xs font-semibold text-slate-300">Line Items</div>
             {editForm.items.map((it, idx) => (
-              <div key={it.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
-                <div className="md:col-span-4"><label className="block text-[11px] text-slate-400 mb-1">Model *</label><input required value={it.model} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], model: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
-                <div className="md:col-span-3"><label className="block text-[11px] text-slate-400 mb-1">Serial / Chassis No</label><input value={it.serialNo} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], serialNo: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono" /></div>
-                <div className="md:col-span-2"><label className="block text-[11px] text-slate-400 mb-1">Qty *</label><input required type="number" min="1" value={it.qty} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], qty: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
-                <div className="md:col-span-3"><label className="block text-[11px] text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" step="0.01" min="0" value={it.unitCost} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], unitCost: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+              <div key={it.id} className="space-y-2 p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                  <div className="md:col-span-4"><label className="block text-[11px] text-slate-400 mb-1">Model *</label><input required value={it.model} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], model: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                  <div className="md:col-span-3"><label className="block text-[11px] text-slate-400 mb-1">Serial / Chassis No</label><input value={it.serialNo} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], serialNo: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono" /></div>
+                  <div className="md:col-span-2"><label className="block text-[11px] text-slate-400 mb-1">Qty *</label><input required type="number" min="1" value={it.qty} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], qty: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                  <div className="md:col-span-3"><label className="block text-[11px] text-slate-400 mb-1">Unit Cost ₹ *</label><input required type="number" step="0.01" min="0" value={it.unitCost} onChange={(e) => { const next = [...editForm.items]; next[idx] = { ...next[idx], unitCost: e.target.value }; setEditForm({ ...editForm, items: next }); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" /></div>
+                </div>
+                {it.category === 'E-Bike' && (
+                  <div className="space-y-2 pt-1 border-t border-slate-800/60">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[10px] text-slate-400">No. of Batteries:</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={it.batteryCount}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const parsed = raw === '' ? 0 : Math.min(20, Math.max(0, Number(raw) || 0));
+                          const next = [...editForm.items];
+                          const cur = [...(next[idx].batteryNos || [])];
+                          next[idx] = {
+                            ...next[idx],
+                            batteryCount: raw === '' ? '' : String(parsed),
+                            batteryNos: Array.from({ length: parsed }, (_, i) => cur[i] || ''),
+                          };
+                          setEditForm({ ...editForm, items: next });
+                        }}
+                        className="w-20 rounded-lg border border-emerald-500/40 bg-slate-950 px-2 py-1 text-xs focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    {(it.batteryNos || []).length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        {it.batteryNos.map((bNo, bIdx) => (
+                          <div key={bIdx}>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Battery {bIdx + 1} Serial No.</label>
+                            <input
+                              placeholder={`Battery #${bIdx + 1} ID`}
+                              value={bNo}
+                              onChange={(e) => {
+                                const next = [...editForm.items];
+                                const updatedBats = [...(next[idx].batteryNos || [])];
+                                updatedBats[bIdx] = e.target.value;
+                                next[idx] = { ...next[idx], batteryNos: updatedBats };
+                                setEditForm({ ...editForm, items: next });
+                              }}
+                              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -525,12 +657,14 @@ export function PurchasesPage() {
                   if (matchHeader) return true;
                   return (p.items || []).some((it: any) => {
                     const pMeta = parseNotes(it.product?.notes);
+                    const batArr = Array.isArray(pMeta.batteryNos) ? pMeta.batteryNos : [];
                     return (
                       String(it.serialNo || '').toLowerCase().includes(q) ||
                       String(it.model || '').toLowerCase().includes(q) ||
                       String(it.product?.serialNo || '').toLowerCase().includes(q) ||
                       String(pMeta.motorNo || '').toLowerCase().includes(q) ||
                       String(pMeta.batteryNo || '').toLowerCase().includes(q) ||
+                      batArr.some((b: any) => String(b || '').toLowerCase().includes(q)) ||
                       String(pMeta.controllerNo || '').toLowerCase().includes(q) ||
                       String(pMeta.chargerNo || '').toLowerCase().includes(q)
                     );
