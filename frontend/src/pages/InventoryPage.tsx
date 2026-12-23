@@ -12,6 +12,11 @@ function parseMeta(notes?: string | null) {
   try { return JSON.parse(notes); } catch { return {}; }
 }
 
+function formatINR(value: number | string | null | undefined): string {
+  const num = Number(value || 0);
+  return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export function InventoryPage() {
   const { user } = useAuth();
   const canManageStock = user?.role === 'OWNER' || user?.role === 'MANAGER';
@@ -334,8 +339,8 @@ export function InventoryPage() {
                     <td className="font-medium text-white">{p.model}</td>
                     <td className="font-mono text-xs text-emerald-400">{p.serialNo}</td>
                     <td className="text-slate-300">{detailText}</td>
-                    {canManageStock && <td className="text-slate-300">₹{Number(p.purchasePrice).toFixed(2)}</td>}
-                    <td className="font-semibold text-white">₹{Number(p.sellingPrice).toFixed(2)}</td>
+                    {canManageStock && <td className="text-slate-300 font-mono text-xs">{formatINR(p.purchasePrice)}</td>}
+                    <td className="font-semibold text-white font-mono text-xs">{formatINR(p.sellingPrice)}</td>
                     <td><StatusBadge status={p.status} /></td>
                     {canManageStock && (
                       <td>

@@ -5,6 +5,11 @@ import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PageHeader, SectionCard, StatusBadge, Modal, SearchBar } from '../components/ui/Frames';
 
+function formatINR(value: number | string | null | undefined): string {
+  const num = Number(value || 0);
+  return `₹${num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function numberToWordsINR(num: number): string {
   const n = Math.round(num);
   if (n === 0) return 'Zero Rupees Only';
@@ -323,7 +328,7 @@ export function InvoicesPage() {
                     >
                       <option value="">Select Spare Part *</option>
                       {(partsData?.parts || []).map((p: any) => (
-                        <option key={p.id} value={p.id}>{p.sku} · {p.name} (Stock: {p.stockQty}) · ₹{Number(p.sellingPrice).toFixed(2)}</option>
+                        <option key={p.id} value={p.id}>{p.sku} · {p.name} (Stock: {p.stockQty}) · {formatINR(p.sellingPrice)}</option>
                       ))}
                     </select>
                     <input required type="number" min={1} placeholder="Qty" value={line.qty} onChange={(e) => { const next = [...lines]; next[idx].qty = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
@@ -369,7 +374,7 @@ export function InvoicesPage() {
                       >
                         <option value="">Select In-Stock Item *</option>
                         {(stockData?.products || []).map((p: any) => (
-                          <option key={p.id} value={p.id}>[{p.category || 'E-Bike'}] {p.model} · {p.serialNo} · ₹{Number(p.sellingPrice).toFixed(2)}</option>
+                          <option key={p.id} value={p.id}>[{p.category || 'E-Bike'}] {p.model} · {p.serialNo} · {formatINR(p.sellingPrice)}</option>
                         ))}
                       </select>
                       <input required type="number" placeholder="Rate ₹" value={line.unitPrice} onChange={(e) => { const next = [...lines]; next[idx].unitPrice = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
@@ -659,8 +664,8 @@ export function InvoicesPage() {
                             if (autoHsn) return (!it.hsn || it.hsn === '871160') ? autoHsn : it.hsn;
                             return (it.hsn && it.hsn !== '871160') ? it.hsn : '—';
                           })()}</td>
-                          <td className="py-2 px-2 border-r border-emerald-600 text-right">₹{Number(it.unitPrice).toFixed(2)}{isPart ? ` × ${it.qty}` : ''}</td>
-                          <td className="py-2 px-2 text-right font-semibold">₹{Number(it.lineTotal).toFixed(2)}</td>
+                          <td className="py-2 px-2 border-r border-emerald-600 text-right">{formatINR(it.unitPrice)}{isPart ? ` × ${it.qty}` : ''}</td>
+                          <td className="py-2 px-2 text-right font-semibold">{formatINR(it.lineTotal)}</td>
                         </tr>
                       );
                     })}
@@ -687,11 +692,11 @@ export function InvoicesPage() {
                       const igstPct = igstAmt > 0 ? (uniformRate !== null ? uniformRate : sub > 0 ? Math.round((igstAmt / sub) * 10000) / 100 : 0) : 0;
                       return (
                         <>
-                          <div className="flex justify-between px-2 py-1 bg-emerald-700 text-white font-bold"><span>TOTAL</span><span>₹{sub.toFixed(2)}</span></div>
-                          <div className="flex justify-between px-2 py-1"><span>SGST{sgstPct > 0 ? ` (${sgstPct}%)` : ''}</span><span>₹{sgstAmt.toFixed(2)}</span></div>
-                          <div className="flex justify-between px-2 py-1"><span>CGST{cgstPct > 0 ? ` (${cgstPct}%)` : ''}</span><span>₹{cgstAmt.toFixed(2)}</span></div>
-                          <div className="flex justify-between px-2 py-1"><span>IGST{igstPct > 0 ? ` (${igstPct}%)` : ''}</span><span>₹{igstAmt.toFixed(2)}</span></div>
-                          <div className="flex justify-between px-2 py-1 bg-emerald-800 text-white font-bold"><span>G. TOTAL</span><span>₹{Number(viewInv.total).toFixed(2)}</span></div>
+                          <div className="flex justify-between px-2 py-1 bg-emerald-700 text-white font-bold"><span>TOTAL</span><span>{formatINR(sub)}</span></div>
+                          <div className="flex justify-between px-2 py-1"><span>SGST{sgstPct > 0 ? ` (${sgstPct}%)` : ''}</span><span>{formatINR(sgstAmt)}</span></div>
+                          <div className="flex justify-between px-2 py-1"><span>CGST{cgstPct > 0 ? ` (${cgstPct}%)` : ''}</span><span>{formatINR(cgstAmt)}</span></div>
+                          <div className="flex justify-between px-2 py-1"><span>IGST{igstPct > 0 ? ` (${igstPct}%)` : ''}</span><span>{formatINR(igstAmt)}</span></div>
+                          <div className="flex justify-between px-2 py-1 bg-emerald-800 text-white font-bold"><span>G. TOTAL</span><span>{formatINR(viewInv.total)}</span></div>
                         </>
                       );
                     })()}
@@ -834,8 +839,8 @@ export function InvoicesPage() {
                     <td className="text-white">{inv.customerName}</td>
                     <td className="text-slate-300">{inv.phone || '—'}</td>
                     <td className="text-slate-300">{inv.invoiceType}</td>
-                    <td className="font-semibold text-white">₹{Number(inv.total).toFixed(2)}</td>
-                    <td className="text-slate-300">₹{Number(inv.paidAmount).toFixed(2)}</td>
+                    <td className="font-semibold text-white font-mono text-xs">{formatINR(inv.total)}</td>
+                    <td className="text-slate-300 font-mono text-xs">{formatINR(inv.paidAmount)}</td>
                     <td><StatusBadge status={inv.paymentStatus} /></td>
                     <td className="flex gap-2">
                       <button onClick={() => setViewInv(inv)} className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition">
