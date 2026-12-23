@@ -42,7 +42,11 @@ export function WarrantiesPage() {
       String(w.phone || '').toLowerCase().includes(q) ||
       String(w.serialNo || '').toLowerCase().includes(q) ||
       String(w.saleInvoice || '').toLowerCase().includes(q) ||
-      String(w.component || '').toLowerCase().includes(q)
+      String(w.component || '').toLowerCase().includes(q) ||
+      String(w.motorNo || '').toLowerCase().includes(q) ||
+      String(w.controllerNo || '').toLowerCase().includes(q) ||
+      String(w.chargerNo || '').toLowerCase().includes(q) ||
+      (Array.isArray(w.batteryNos) && w.batteryNos.some((b: any) => String(b || '').toLowerCase().includes(q)))
     );
   });
 
@@ -114,6 +118,7 @@ export function WarrantiesPage() {
             customerName: w.customerName,
             phone: w.phone || '',
             serialNo: w.serialNo,
+            batteryNos: Array.isArray(w.batteryNos) ? w.batteryNos.join('; ') : '',
             saleInvoice: w.saleInvoice || '',
             startDate: w.startDate ? String(w.startDate).slice(0, 10) : '',
             endDate: w.endDate ? String(w.endDate).slice(0, 10) : '',
@@ -124,7 +129,7 @@ export function WarrantiesPage() {
           })),
         }}
       >
-        <SearchBar value={search} onChange={setSearch} placeholder="Search claim no, customer, phone, serial, invoice..." />
+        <SearchBar value={search} onChange={setSearch} placeholder="Search claim no, customer, phone, chassis, battery/motor sr.no, invoice..." />
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
@@ -138,7 +143,14 @@ export function WarrantiesPage() {
                     <td className="font-medium text-emerald-400">{w.claimNo}</td>
                     <td className="text-white">{w.customerName}</td>
                     <td className="text-slate-300">{w.phone || '—'}</td>
-                    <td className="font-mono text-xs text-slate-300">{w.serialNo}</td>
+                    <td className="font-mono text-xs text-slate-300">
+                      <div>{w.serialNo}</div>
+                      {Array.isArray(w.batteryNos) && w.batteryNos.length > 0 && (
+                        <div className="text-[10px] text-emerald-400/90 mt-0.5" title={w.batteryNos.join(', ')}>
+                          Batteries ({w.batteryNos.length}): {w.batteryNos.slice(0, 2).join(', ')}{w.batteryNos.length > 2 ? ` +${w.batteryNos.length - 2}` : ''}
+                        </div>
+                      )}
+                    </td>
                     <td className="text-xs text-emerald-300">{w.saleInvoice || '—'}</td>
                     <td className="text-xs">
                       {w.endDate ? (

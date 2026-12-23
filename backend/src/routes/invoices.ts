@@ -32,7 +32,7 @@ const createInvoiceSchema = z.object({
   placeOfSupply: z.string().trim().default('Gujarat'),
   paymentMode: z.string().trim().default('Cash'),
   markPaid: z.boolean().default(false),
-  notes: z.string().max(2000).optional().nullable(),
+  notes: z.string().max(10000).optional().nullable(),
   items: z.array(invoiceLineSchema).min(1),
 });
 
@@ -393,7 +393,7 @@ const updateInvoiceSchema = z.object({
   placeOfSupply: z.string().trim().optional().nullable(),
   paymentMode: z.string().trim().optional().nullable(),
   paymentStatus: z.nativeEnum(PaymentStatus).optional(),
-  notes: z.string().max(2000).optional().nullable(),
+  notes: z.string().max(10000).optional().nullable(),
 });
 
 router.patch('/:id', requireRoles(Role.OWNER, Role.MANAGER), async (req, res) => {

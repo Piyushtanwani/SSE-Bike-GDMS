@@ -53,8 +53,53 @@ export function InvoicesPage() {
     return '';
   };
 
-  const emptyLine = { itemType: 'VEHICLE' as 'VEHICLE' | 'PART', productId: '', partId: '', category: 'E-Bike', qty: '1', serialNo: '', unitPrice: '', taxRate: '5', hsn: '87116020', motorNo: '', batteryNo: '', controllerNo: '', chargerNo: '', color: '' };
+  const emptyLine = {
+    itemType: 'VEHICLE' as 'VEHICLE' | 'PART',
+    productId: '',
+    partId: '',
+    category: 'E-Bike',
+    qty: '1',
+    serialNo: '',
+    unitPrice: '',
+    taxRate: '5',
+    hsn: '87116020',
+    motorNo: '',
+    batteryNo: '',
+    batteryCount: '1',
+    batteryNos: [''] as string[],
+    controllerNo: '',
+    chargerNo: '',
+    color: '',
+  };
   const [lines, setLines] = useState([emptyLine]);
+
+  const setLineBatteryCount = (idx: number, rawCount: string) => {
+    const next = [...lines];
+    const line = next[idx];
+    const parsed = rawCount === '' ? 0 : Math.min(20, Math.max(0, Number(rawCount) || 0));
+    const current = Array.isArray(line.batteryNos) ? [...line.batteryNos] : [];
+    const resized = Array.from({ length: parsed }, (_, i) => current[i] || '');
+    next[idx] = {
+      ...line,
+      batteryCount: rawCount === '' ? '' : String(parsed),
+      batteryNos: resized,
+      batteryNo: resized.map((s) => s.trim()).filter(Boolean).join(', '),
+    };
+    setLines(next);
+  };
+
+  const setLineBatteryNo = (idx: number, bIdx: number, val: string) => {
+    const next = [...lines];
+    const line = next[idx];
+    const updated = [...(line.batteryNos || [])];
+    updated[bIdx] = val;
+    next[idx] = {
+      ...line,
+      batteryNos: updated,
+      batteryNo: updated.map((s) => s.trim()).filter(Boolean).join(', '),
+    };
+    setLines(next);
+  };
 
   const { data: invData } = useQuery({ queryKey: ['invoices'], queryFn: async () => (await api.get('/invoices')).data });
   const { data: custData } = useQuery({ queryKey: ['customers', ''], queryFn: async () => (await api.get('/customers')).data });
@@ -69,16 +114,21 @@ export function InvoicesPage() {
         chequeNo,
         chequeDate,
         bankName,
-        vehicleDetails: validLines.map((l) => ({
-          itemType: l.itemType,
-          category: l.category || 'E-Bike',
-          productId: l.itemType === 'VEHICLE' ? Number(l.productId) : null,
-          motorNo: l.category === 'E-Bike' ? l.motorNo : '',
-          batteryNo: l.category === 'E-Bike' ? l.batteryNo : '',
-          controllerNo: l.category === 'E-Bike' ? l.controllerNo : '',
-          chargerNo: l.category === 'E-Bike' ? l.chargerNo : '',
-          color: l.color,
-        })),
+        vehicleDetails: validLines.map((l) => {
+          const cleanBatteryNos = (l.batteryNos || []).map((s) => s.trim()).filter(Boolean);
+          const joinedBatteryNo = cleanBatteryNos.length > 0 ? cleanBatteryNos.join(', ') : (l.batteryNo || '').trim();
+          return {
+            itemType: l.itemType,
+            category: l.category || 'E-Bike',
+            productId: l.itemType === 'VEHICLE' ? Number(l.productId) : null,
+            motorNo: l.category === 'E-Bike' ? l.motorNo : '',
+            batteryNo: l.category === 'E-Bike' ? joinedBatteryNo : '',
+            batteryNos: l.category === 'E-Bike' ? cleanBatteryNos : [],
+            controllerNo: l.category === 'E-Bike' ? l.controllerNo : '',
+            chargerNo: l.category === 'E-Bike' ? l.chargerNo : '',
+            color: l.color,
+          };
+        }),
       };
       return api.post('/invoices', {
         invoiceType,
@@ -237,6 +287,12 @@ export function InvoicesPage() {
                           const prod = (stockData?.products || []).find((p: any) => p.id === Number(e.target.value));
                           const pMeta = prod?.notes ? (() => { try { return JSON.parse(prod.notes); } catch { return {}; } })() : {};
                           const prodCat = prod?.category || 'E-Bike';
+                          const existingBats: string[] = Array.isArray(pMeta.batteryNos)
+                            ? pMeta.batteryNos.map((b: any) => String(b).trim()).filter(Boolean)
+                            : pMeta.batteryNo
+                              ? String(pMeta.batteryNo).split(',').map((b: string) => b.trim()).filter(Boolean)
+                              : [];
+                          const initialBatNos = existingBats.length > 0 ? existingBats : [''];
                           const next = [...lines];
                           next[idx] = {
                             ...next[idx],
@@ -246,7 +302,9 @@ export function InvoicesPage() {
                             unitPrice: prod ? String(prod.sellingPrice) : '',
                             color: prod?.color || '',
                             motorNo: prodCat === 'E-Bike' ? (pMeta.motorNo || '') : '',
-                            batteryNo: prodCat === 'E-Bike' ? (pMeta.batteryNo || '') : '',
+                            batteryNo: prodCat === 'E-Bike' ? existingBats.join(', ') : '',
+                            batteryCount: prodCat === 'E-Bike' ? String(initialBatNos.length) : '1',
+                            batteryNos: prodCat === 'E-Bike' ? initialBatNos : [''],
                             controllerNo: prodCat === 'E-Bike' ? (pMeta.controllerNo || '') : '',
                             chargerNo: prodCat === 'E-Bike' ? (pMeta.chargerNo || '') : '',
                           };
@@ -263,12 +321,58 @@ export function InvoicesPage() {
                       <input type="number" placeholder="Tax %" value={line.taxRate} onChange={(e) => { const next = [...lines]; next[idx].taxRate = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
                     </div>
                     {line.category === 'E-Bike' && (
-                      <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                        <input placeholder="Motor No." value={line.motorNo} onChange={(e) => { const next = [...lines]; next[idx].motorNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                        <input placeholder="Battery No." value={line.batteryNo} onChange={(e) => { const next = [...lines]; next[idx].batteryNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                        <input placeholder="Controller No." value={line.controllerNo} onChange={(e) => { const next = [...lines]; next[idx].controllerNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                        <input placeholder="Charger No." value={line.chargerNo} onChange={(e) => { const next = [...lines]; next[idx].chargerNo = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
-                        <input placeholder="Colour" value={line.color} onChange={(e) => { const next = [...lines]; next[idx].color = e.target.value; setLines(next); }} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Motor No.</label>
+                            <input placeholder="Motor No." value={line.motorNo} onChange={(e) => { const next = [...lines]; next[idx].motorNo = e.target.value; setLines(next); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">No. of Batteries</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={20}
+                              placeholder="e.g. 5 or 6"
+                              value={line.batteryCount}
+                              onChange={(e) => setLineBatteryCount(idx, e.target.value)}
+                              className="w-full rounded-lg border border-emerald-500/40 bg-slate-950 px-2.5 py-1.5 text-xs focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Controller No.</label>
+                            <input placeholder="Controller No." value={line.controllerNo} onChange={(e) => { const next = [...lines]; next[idx].controllerNo = e.target.value; setLines(next); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Charger No.</label>
+                            <input placeholder="Charger No." value={line.chargerNo} onChange={(e) => { const next = [...lines]; next[idx].chargerNo = e.target.value; setLines(next); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Colour</label>
+                            <input placeholder="Colour" value={line.color} onChange={(e) => { const next = [...lines]; next[idx].color = e.target.value; setLines(next); }} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs" />
+                          </div>
+                        </div>
+
+                        {(line.batteryNos || []).length > 0 && (
+                          <div className="rounded-lg border border-emerald-500/20 bg-slate-900/50 p-2.5 space-y-1.5">
+                            <div className="text-[10px] font-semibold text-emerald-400">
+                              Battery Serial Numbers ({line.batteryNos.length})
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                              {line.batteryNos.map((bNo, bIdx) => (
+                                <div key={bIdx}>
+                                  <label className="block text-[10px] text-slate-400 mb-0.5">Battery {bIdx + 1} Serial No.</label>
+                                  <input
+                                    placeholder={`Enter Battery #${bIdx + 1} ID`}
+                                    value={bNo}
+                                    onChange={(e) => setLineBatteryNo(idx, bIdx, e.target.value)}
+                                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono focus:border-emerald-500 focus:outline-none"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </>
@@ -413,7 +517,17 @@ export function InvoicesPage() {
                                 <div><strong>Model :</strong> {it.description}</div>
                                 <div><strong>Chassis No. :</strong> {it.serialNo || '—'}</div>
                                 <div><strong>Motor No. :</strong> {vd.motorNo || pMeta.motorNo || '—'}</div>
-                                <div><strong>Battery No. :</strong> {vd.batteryNo || pMeta.batteryNo || '—'}</div>
+                                <div><strong>{(() => {
+                                  const list: string[] = Array.isArray(vd.batteryNos) && vd.batteryNos.length > 0
+                                    ? vd.batteryNos.filter(Boolean)
+                                    : (vd.batteryNo || pMeta.batteryNo || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+                                  return list.length > 1 ? `Battery Nos. (${list.length}) :` : 'Battery No. :';
+                                })()}</strong> {(() => {
+                                  const list: string[] = Array.isArray(vd.batteryNos) && vd.batteryNos.length > 0
+                                    ? vd.batteryNos.filter(Boolean)
+                                    : (vd.batteryNo || pMeta.batteryNo || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+                                  return list.length > 0 ? list.join(', ') : '—';
+                                })()}</div>
                                 <div><strong>Controller No. :</strong> {vd.controllerNo || pMeta.controllerNo || '—'}</div>
                                 <div><strong>Charger No. :</strong> {vd.chargerNo || pMeta.chargerNo || '—'}</div>
                                 <div><strong>Colour :</strong> {vd.color || it.product?.color || '—'}</div>
@@ -512,9 +626,37 @@ export function InvoicesPage() {
         })()}
       </Modal>
 
-      <SectionCard title="Invoice Register" exportData={{ filename: 'invoices.csv', rows: invData?.invoices || [] }}>
+      <SectionCard
+        title="Invoice Register"
+        exportData={{
+          filename: 'invoices.csv',
+          rows: (invData?.invoices || []).map((inv: any) => {
+            const meta = parseMeta(inv.notes);
+            const bats = (meta?.vehicleDetails || [])
+              .flatMap((vd: any) => (Array.isArray(vd.batteryNos) && vd.batteryNos.length > 0 ? vd.batteryNos : (vd.batteryNo || '').split(',')))
+              .map((s: string) => s.trim())
+              .filter(Boolean);
+            return {
+              invoiceNo: inv.invoiceNo,
+              invoiceDate: String(inv.invoiceDate).slice(0, 10),
+              customerName: inv.customerName,
+              phone: inv.phone || '',
+              invoiceType: inv.invoiceType,
+              serialNos: (inv.items || []).map((it: any) => it.serialNo).filter(Boolean).join('; '),
+              batteryNos: bats.join('; '),
+              subtotal: inv.subtotal,
+              cgst: inv.cgst,
+              sgst: inv.sgst,
+              igst: inv.igst,
+              total: inv.total,
+              paidAmount: inv.paidAmount,
+              paymentStatus: inv.paymentStatus,
+            };
+          }),
+        }}
+      >
         <div className="flex flex-wrap gap-3 items-start">
-          <SearchBar value={search} onChange={setSearch} placeholder="Search invoice no, customer, or mobile..." />
+          <SearchBar value={search} onChange={setSearch} placeholder="Search invoice no, customer, mobile, chassis, battery/motor sr.no..." />
           <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
             <option value="">All Types</option>
             <option value="GST">GST Only</option>
@@ -533,12 +675,37 @@ export function InvoicesPage() {
                   const q = search.trim().toLowerCase();
                   if (!q) return true;
                   if (q === 'gst') return inv.invoiceType === 'GST';
-                  return (
+                  const matchHeader =
                     String(inv.invoiceNo || '').toLowerCase().includes(q) ||
                     String(inv.customerName || '').toLowerCase().includes(q) ||
                     String(inv.phone || '').toLowerCase().includes(q) ||
-                    String(inv.paymentStatus || '').toLowerCase().includes(q)
-                  );
+                    String(inv.paymentStatus || '').toLowerCase().includes(q);
+                  if (matchHeader) return true;
+                  const meta = parseMeta(inv.notes);
+                  const matchMeta = (meta?.vehicleDetails || []).some((vd: any) => {
+                    const batArr = Array.isArray(vd.batteryNos) ? vd.batteryNos : [];
+                    return (
+                      String(vd.motorNo || '').toLowerCase().includes(q) ||
+                      String(vd.batteryNo || '').toLowerCase().includes(q) ||
+                      batArr.some((b: any) => String(b || '').toLowerCase().includes(q)) ||
+                      String(vd.controllerNo || '').toLowerCase().includes(q) ||
+                      String(vd.chargerNo || '').toLowerCase().includes(q)
+                    );
+                  });
+                  if (matchMeta) return true;
+                  return (inv.items || []).some((it: any) => {
+                    const pMeta = parseMeta(it.product?.notes);
+                    const pBatArr = Array.isArray(pMeta?.batteryNos) ? pMeta.batteryNos : [];
+                    return (
+                      String(it.serialNo || '').toLowerCase().includes(q) ||
+                      String(it.description || '').toLowerCase().includes(q) ||
+                      String(pMeta?.motorNo || '').toLowerCase().includes(q) ||
+                      String(pMeta?.batteryNo || '').toLowerCase().includes(q) ||
+                      pBatArr.some((b: any) => String(b || '').toLowerCase().includes(q)) ||
+                      String(pMeta?.controllerNo || '').toLowerCase().includes(q) ||
+                      String(pMeta?.chargerNo || '').toLowerCase().includes(q)
+                    );
+                  });
                 })
                 .map((inv: any) => (
                   <tr key={inv.id} className="hover:bg-slate-800/30 transition">

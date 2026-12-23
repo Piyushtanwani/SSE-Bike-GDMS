@@ -28,7 +28,43 @@ const updateWarrantySchema = z.object({
 
 router.get('/', async (_req, res) => {
   const warranties = await prisma.warranty.findMany({ orderBy: { id: 'desc' } });
-  res.json({ warranties });
+  const invNos = Array.from(new Set(warranties.map((w) => w.saleInvoice).filter((s): s is string => !!s)));
+  const invMap = new Map<string, string | null>();
+  if (invNos.length > 0) {
+    const invoices = await prisma.invoice.findMany({
+      where: { invoiceNo: { in: invNos } },
+      select: { invoiceNo: true, notes: true },
+    });
+    for (const inv of invoices) invMap.set(inv.invoiceNo, inv.notes);
+  }
+
+  const enriched = warranties.map((w) => {
+    let batteryNos: string[] = [];
+    let motorNo = '';
+    let controllerNo = '';
+    let chargerNo = '';
+    const rawNotes = w.saleInvoice ? invMap.get(w.saleInvoice) : null;
+    if (rawNotes) {
+      try {
+        const meta = JSON.parse(rawNotes);
+        const details: any[] = Array.isArray(meta?.vehicleDetails) ? meta.vehicleDetails : [];
+        for (const vd of details) {
+          if (Array.isArray(vd.batteryNos)) {
+            batteryNos.push(...vd.batteryNos.map((b: any) => String(b).trim()).filter(Boolean));
+          } else if (vd.batteryNo) {
+            batteryNos.push(...String(vd.batteryNo).split(',').map((b) => b.trim()).filter(Boolean));
+          }
+          if (!motorNo && vd.motorNo) motorNo = String(vd.motorNo);
+          if (!controllerNo && vd.controllerNo) controllerNo = String(vd.controllerNo);
+          if (!chargerNo && vd.chargerNo) chargerNo = String(vd.chargerNo);
+        }
+      } catch { /* ignore invalid json */ }
+    }
+    batteryNos = Array.from(new Set(batteryNos));
+    return { ...w, batteryNos, motorNo, controllerNo, chargerNo };
+  });
+
+  res.json({ warranties: enriched });
 });
 
 router.post('/', async (req, res) => {
