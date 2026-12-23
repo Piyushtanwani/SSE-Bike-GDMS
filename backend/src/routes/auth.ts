@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logAudit } from '../lib/audit';
+import { resolvePermissions } from '../lib/permissions';
 import { COOKIE_NAME, requireAuth, signAuthToken } from '../middleware/auth';
 
 const router = Router();
@@ -61,7 +62,15 @@ router.post('/setup', async (req, res) => {
   await logAudit(owner.username, 'INITIAL_OWNER_SETUP', 'Created initial Owner account');
   const token = signAuthToken({ id: owner.id, username: owner.username, fullName: owner.fullName, role: owner.role });
   setAuthCookie(res, token);
-  res.status(201).json({ user: { id: owner.id, username: owner.username, fullName: owner.fullName, role: owner.role } });
+  res.status(201).json({
+    user: {
+      id: owner.id,
+      username: owner.username,
+      fullName: owner.fullName,
+      role: owner.role,
+      permissions: resolvePermissions(owner.role, owner.permissions),
+    },
+  });
 });
 
 router.post('/login', async (req, res) => {
@@ -83,7 +92,15 @@ router.post('/login', async (req, res) => {
   const token = signAuthToken({ id: user.id, username: user.username, fullName: user.fullName, role: user.role });
   setAuthCookie(res, token);
   await logAudit(user.username, 'LOGIN', 'Successful login');
-  res.json({ user: { id: user.id, username: user.username, fullName: user.fullName, role: user.role } });
+  res.json({
+    user: {
+      id: user.id,
+      username: user.username,
+      fullName: user.fullName,
+      role: user.role,
+      permissions: resolvePermissions(user.role, user.permissions),
+    },
+  });
 });
 
 router.post('/logout', requireAuth, async (req, res) => {
@@ -92,8 +109,24 @@ router.post('/logout', requireAuth, async (req, res) => {
   res.json({ message: 'Logged out' });
 });
 
-router.get('/me', requireAuth, (req, res) => {
-  res.json({ user: req.user });
+router.get('/me', requireAuth, async (req, res) => {
+  const dbUser = await prisma.user.findUnique({
+    where: { id: req.user!.id },
+    select: { id: true, username: true, fullName: true, role: true, permissions: true, active: true },
+  });
+  if (!dbUser || !dbUser.active) {
+    res.status(401).json({ error: 'Account inactive or not found' });
+    return;
+  }
+  res.json({
+    user: {
+      id: dbUser.id,
+      username: dbUser.username,
+      fullName: dbUser.fullName,
+      role: dbUser.role,
+      permissions: resolvePermissions(dbUser.role, dbUser.permissions),
+    },
+  });
 });
 
 router.post('/change-password', requireAuth, async (req, res) => {

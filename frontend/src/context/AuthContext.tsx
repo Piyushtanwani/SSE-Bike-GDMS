@@ -8,12 +8,14 @@ export interface AuthUser {
   username: string;
   fullName: string;
   role: Role;
+  permissions?: string[];
 }
 
 interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   needsSetup: boolean;
+  hasAccess: (moduleKey: string) => boolean;
   refreshAuth: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -60,8 +62,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
+  const hasAccess = (moduleKey: string) => {
+    if (!user) return false;
+    if (user.role === 'OWNER') return true;
+    if (moduleKey === 'employees') return false;
+    if (Array.isArray(user.permissions)) {
+      return user.permissions.includes(moduleKey);
+    }
+    return false;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, needsSetup, refreshAuth, logout }}>
+    <AuthContext.Provider value={{ user, loading, needsSetup, hasAccess, refreshAuth, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -5,26 +5,26 @@ import {
   Wrench, ShieldCheck, Package, Wallet, BarChart3, UserCog,
   LogOut, Menu, X, Zap, PanelLeftClose, PanelLeftOpen, RotateCcw
 } from 'lucide-react';
-import { useAuth, type Role } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 
-const navItems: Array<{ to: string; label: string; icon: any; roles?: Role[] }> = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/customers', label: 'Customers', icon: Users, roles: ['OWNER', 'MANAGER', 'SALES_EMPLOYEE', 'SERVICE_EMPLOYEE'] },
-  { to: '/suppliers', label: 'Suppliers', icon: Truck, roles: ['OWNER', 'MANAGER', 'SALES_EMPLOYEE'] },
-  { to: '/inventory', label: 'Vehicle Inventory', icon: Bike, roles: ['OWNER', 'MANAGER', 'SALES_EMPLOYEE'] },
-  { to: '/purchases', label: 'Purchases', icon: ShoppingCart, roles: ['OWNER', 'MANAGER'] },
-  { to: '/invoices', label: 'Sales & Billing', icon: Receipt, roles: ['OWNER', 'MANAGER', 'SALES_EMPLOYEE'] },
-  { to: '/returns', label: 'Returns', icon: RotateCcw, roles: ['OWNER', 'MANAGER'] },
-  { to: '/services', label: 'Service Jobs', icon: Wrench, roles: ['OWNER', 'MANAGER', 'SERVICE_EMPLOYEE'] },
-  { to: '/warranties', label: 'Warranty Claims', icon: ShieldCheck, roles: ['OWNER', 'MANAGER', 'SERVICE_EMPLOYEE'] },
-  { to: '/parts', label: 'Spare Parts', icon: Package, roles: ['OWNER', 'MANAGER', 'SALES_EMPLOYEE', 'SERVICE_EMPLOYEE'] },
-  { to: '/expenses', label: 'Expenses', icon: Wallet, roles: ['OWNER', 'MANAGER'] },
-  { to: '/reports', label: 'Reports & CSV', icon: BarChart3, roles: ['OWNER', 'MANAGER'] },
-  { to: '/employees', label: 'Employees', icon: UserCog, roles: ['OWNER'] },
+const navItems: Array<{ key: string; to: string; label: string; icon: any }> = [
+  { key: 'dashboard', to: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { key: 'customers', to: '/customers', label: 'Customers', icon: Users },
+  { key: 'suppliers', to: '/suppliers', label: 'Suppliers', icon: Truck },
+  { key: 'inventory', to: '/inventory', label: 'Vehicle Inventory', icon: Bike },
+  { key: 'purchases', to: '/purchases', label: 'Purchases', icon: ShoppingCart },
+  { key: 'invoices', to: '/invoices', label: 'Sales & Billing', icon: Receipt },
+  { key: 'returns', to: '/returns', label: 'Returns', icon: RotateCcw },
+  { key: 'services', to: '/services', label: 'Service Jobs', icon: Wrench },
+  { key: 'warranties', to: '/warranties', label: 'Warranty Claims', icon: ShieldCheck },
+  { key: 'parts', to: '/parts', label: 'Spare Parts', icon: Package },
+  { key: 'expenses', to: '/expenses', label: 'Expenses', icon: Wallet },
+  { key: 'reports', to: '/reports', label: 'Reports & CSV', icon: BarChart3 },
+  { key: 'employees', to: '/employees', label: 'Employees', icon: UserCog },
 ];
 
 export function AppLayout({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, logout, hasAccess } = useAuth();
   const { pathname } = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar_collapsed') === '1');
@@ -35,7 +35,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     localStorage.setItem('sidebar_collapsed', next ? '1' : '0');
   };
 
-  const visibleNav = navItems.filter((item) => !item.roles || (user && item.roles.includes(user.role)));
+  const visibleNav = navItems.filter((item) => hasAccess(item.key));
 
   return (
     <div className="min-h-screen flex bg-slate-950 text-slate-100">
